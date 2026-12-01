@@ -51,7 +51,20 @@ function fmtWhen(ts) {
 const fmtDate = (ts) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'short' }).format(new Date(ts));
 
 const unitWord = (asset) => (asset.category === 'crypto' ? 'מטבעות' : 'מניות');
-const bubble = (a, size = '') => `<div class="bubble ${size}" style="background:${esc(a.color)}1f">${esc(a.emoji)}</div>`;
+// הלוגו המקורי של החברה. אם התמונה לא נטענת - מציגים את האימוג׳י במקום
+const bubble = (a, size = '') => (a.logo
+  ? `<div class="bubble logo ${size}" style="background:${esc(a.logoBg || '#fff')}" data-emoji="${esc(a.emoji)}"><img src="${esc(a.logo)}" alt="${esc(a.name)}" loading="lazy" decoding="async"></div>`
+  : `<div class="bubble ${size}" style="background:${esc(a.color)}1f">${esc(a.emoji)}</div>`);
+
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  const box = img?.parentElement;
+  if (img?.tagName === 'IMG' && box?.classList.contains('logo')) {
+    box.classList.remove('logo');
+    box.style.background = '#f3f2ff';
+    box.textContent = box.dataset.emoji;
+  }
+}, true);
 
 // ================= API =================
 async function api(path, { method = 'GET', body } = {}) {

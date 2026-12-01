@@ -46,7 +46,7 @@ export const ASSETS = [
     about: 'רשת בתי הקפה הכי מפורסמת בעולם, עם עשרות אלפי סניפים. בארץ אין לה כרגע סניפים, אבל בחו״ל היא בכל פינה.',
   },
   {
-    symbol: 'HSY', name: 'הרשי', emoji: '🍫', category: 'food', color: '#5b3a29',
+    symbol: 'HSY', name: 'הרשי', emoji: '🍫', category: 'food', color: '#5b3a29', logoBg: '#5b3a29',
     tagline: 'יצרנית שוקולד וממתקים מארה״ב',
     products: ['🍫 שוקולד הרשיז', '🥜 ריסס', '💋 הרשיז קיסס', '🍬 ג׳ולי ראנצ׳ר'],
     hook: 'כוסות החמאת בוטנים ריסס שכולם אוהבים - הן של הרשי.',
@@ -113,7 +113,7 @@ export const ASSETS = [
 
   // ---------- משחקים ובידור ----------
   {
-    symbol: 'DIS', name: 'דיסני', emoji: '🏰', category: 'fun', color: '#113ccf',
+    symbol: 'DIS', name: 'דיסני', emoji: '🏰', category: 'fun', color: '#113ccf', logoBg: '#113ccf',
     tagline: 'סרטים, דמויות מצוירות ופארקי שעשועים',
     products: ['🐭 מיקי מאוס', '❄️ פרוזן', '🦸 מארוול', '🧸 צעצוע של סיפור', '🎢 דיסנילנד'],
     hook: 'ראיתם את פרוזן או סרט של מארוול? כל כרטיס לקולנוע וכל בובה של אלזה מכניסים כסף לדיסני.',
@@ -141,7 +141,7 @@ export const ASSETS = [
     about: 'חברה יפנית ענקית שעושה הכל: קונסולות, משחקים, סרטים, מוזיקה וגם חיישני מצלמה שנמצאים בהרבה טלפונים.',
   },
   {
-    symbol: 'RBLX', name: 'רובלוקס', emoji: '🧱', category: 'fun', color: '#e2231a',
+    symbol: 'RBLX', name: 'רובלוקס', emoji: '🧱', category: 'fun', color: '#e2231a', logoBg: '#232527',
     tagline: 'פלטפורמה שבה ילדים בונים ומשחקים משחקים',
     products: ['🧱 משחקי רובלוקס', '💎 רובקס', '🏗️ רובלוקס סטודיו'],
     hook: 'קניתם פעם רובקס? הכסף הזה הולך לרובלוקס - ככה היא מרוויחה!',
@@ -171,14 +171,14 @@ export const ASSETS = [
 
   // ---------- אופנה וספורט ----------
   {
-    symbol: 'NKE', name: 'נייקי', emoji: '👟', category: 'fashion', color: '#111111',
+    symbol: 'NKE', name: 'נייקי', emoji: '👟', category: 'fashion', color: '#111111', logoBg: '#111111',
     tagline: 'נעליים ובגדי ספורט',
     products: ['👟 נעלי ספורט', '🏀 ג׳ורדן', '👕 בגדי ספורט', '⚽ חולצות של נבחרות'],
     hook: 'יש לכם נעליים עם ה"וי" של נייקי? כל זוג שנקנה מכניס כסף לנייקי.',
     about: 'חברת הספורט הגדולה בעולם. היא משלמת לספורטאים מפורסמים כדי שילבשו את המוצרים שלה. הסיסמה שלה: Just Do It!',
   },
   {
-    symbol: 'ADDYY', name: 'אדידס', emoji: '⚽', category: 'fashion', color: '#000000',
+    symbol: 'ADDYY', name: 'אדידס', emoji: '⚽', category: 'fashion', color: '#000000', logoBg: '#000000',
     tagline: 'נעליים, בגדים וציוד כדורגל',
     products: ['👟 סופרסטאר וסמבה', '⚽ כדורי מונדיאל', '👕 חליפות ספורט'],
     hook: 'הכדור של המונדיאל? אדידס מייצרת אותו! ואולי גם הנעליים עם שלושת הפסים שלכם.',
@@ -212,40 +212,44 @@ export const ASSETS = [
 
   // ---------- קריפטו ----------
   {
-    symbol: 'BTC-USD', name: 'ביטקוין', emoji: '₿', category: 'crypto', color: '#f7931a',
+    symbol: 'BTC-USD', name: 'ביטקוין', emoji: '₿', category: 'crypto', color: '#f7931a', coingeckoId: 'bitcoin',
     tagline: 'הכסף הדיגיטלי הראשון בעולם',
     products: ['💰 "זהב דיגיטלי"', '🌍 העברת כסף בלי בנק', '⛏️ כרייה במחשבים'],
     hook: 'יש אנשים שקונים ביטקוין כמו שקונים זהב - כדי לשמור ערך לאורך זמן.',
     about: 'המטבע הדיגיטלי הראשון והמפורסם ביותר. נוצר ב-2009, ויכולים להיות ממנו רק 21 מיליון. אין חברה או בנק שמנהלים אותו.',
   },
   {
-    symbol: 'ETH-USD', name: 'את׳ריום', emoji: '💎', category: 'crypto', color: '#627eea',
+    symbol: 'ETH-USD', name: 'את׳ריום', emoji: '💎', category: 'crypto', color: '#627eea', coingeckoId: 'ethereum',
     tagline: 'רשת שעליה בונים אפליקציות קריפטו',
     products: ['📜 חוזים חכמים', '🖼️ NFT', '🧩 אפליקציות מבוזרות'],
     hook: 'את׳ריום הוא כמו "מחשב עולמי" - מתכנתים בונים עליו אפליקציות שאף אחד לא יכול לכבות.',
     about: 'המטבע הדיגיטלי השני בגודלו. בניגוד לביטקוין, אפשר להריץ על הרשת שלו תוכנות שנקראות "חוזים חכמים".',
   },
   {
-    symbol: 'SOL-USD', name: 'סולנה', emoji: '☀️', category: 'crypto', color: '#9945ff',
+    symbol: 'SOL-USD', name: 'סולנה', emoji: '☀️', category: 'crypto', color: '#9945ff', coingeckoId: 'solana',
     tagline: 'רשת קריפטו מהירה במיוחד',
     products: ['⚡ העברות מהירות וזולות', '🎮 משחקי קריפטו', '🖼️ NFT'],
     hook: 'סולנה מתחרה באת׳ריום - היא מבטיחה העברות הרבה יותר מהירות וזולות.',
     about: 'רשת קריפטו חדשה יחסית שמטפלת בהמון פעולות בשנייה. המחיר שלה קפץ ונפל מאוד לאורך השנים.',
   },
   {
-    symbol: 'XRP-USD', name: 'ריפל', emoji: '💧', category: 'crypto', color: '#23292f',
+    symbol: 'XRP-USD', name: 'ריפל', emoji: '💧', category: 'crypto', color: '#23292f', coingeckoId: 'ripple',
     tagline: 'מטבע להעברת כסף מהירה בין מדינות',
     products: ['🌍 העברות כסף בין מדינות', '🏦 שיתופי פעולה עם בנקים'],
     hook: 'לשלוח כסף לחו״ל דרך בנק יכול לקחת כמה ימים. ריפל מנסה לעשות את זה בשניות.',
     about: 'מטבע דיגיטלי שנבנה כדי לעזור לבנקים ולחברות להעביר כסף בין מדינות מהר ובזול.',
   },
   {
-    symbol: 'DOGE-USD', name: 'דוג׳קוין', emoji: '🐕', category: 'crypto', color: '#c2a633',
+    symbol: 'DOGE-USD', name: 'דוג׳קוין', emoji: '🐕', category: 'crypto', color: '#c2a633', coingeckoId: 'dogecoin',
     tagline: 'מטבע שהתחיל כבדיחה ברשת',
     products: ['🐕 הכלב מהמם המפורסם', '💸 טיפים ברשת', '😂 קהילה מצחיקה'],
     hook: 'דוג׳קוין נוצר כבדיחה עם תמונה של כלב שיבא אינו - והפך למטבע ששווה מיליארדים!',
     about: 'אין מאחוריו חברה או מוצר, והמחיר שלו זז בעיקר לפי מה שאנשים מדברים עליו ברשת. לכן הוא מסוכן במיוחד.',
   },
 ];
+
+// הלוגו של כל חברה נשמר ב-public/logos (מורידים עם: npm run fetch-logos)
+// logoBg = צבע רקע ללוגואים לבנים, שלא ייעלמו על רקע לבן
+for (const a of ASSETS) a.logo = `/logos/${a.symbol}.png`;
 
 export const ASSET_MAP = Object.fromEntries(ASSETS.map((a) => [a.symbol, a]));

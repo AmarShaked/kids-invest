@@ -102,6 +102,9 @@ main { max-width: 760px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + 3
 .row .sub { font-size: 13px; color: var(--muted); }
 .row .end { text-align: start; display: flex; flex-direction: column; align-items: flex-end; }
 .bubble { width: 46px; height: 46px; flex: none; border-radius: 14px; display: grid; place-items: center; font-size: 24px; font-weight: 700; }
+.bubble.logo { padding: 6px; border: 1px solid var(--line); overflow: hidden; }
+.bubble.logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.asset-head .bubble.logo { padding: 9px; }
 
 .empty { text-align: center; padding: 18px 8px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .empty .big-emoji { font-size: 52px; }
