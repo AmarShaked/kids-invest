@@ -462,7 +462,7 @@ async function pageMarket() {
 
   render('market', `
     <div class="page-head"><h1>🛍️ השוק</h1><p class="muted">בחרו חברה או מטבע כדי לראות את המחיר ולקנות. אפשר לקנות גם חלק ממניה!</p></div>
-    <div class="search"><input class="input" id="q" placeholder="חיפוש: טסלה, קולה, ביטקוין..." value="${esc(f.q)}"></div>
+    <div class="search"><input class="input" id="q" placeholder="חיפוש חברה או מוצר: במבה, מיינקראפט, ברבי..." value="${esc(f.q)}"></div>
     <div class="chips">
       <button class="chip ${f.cat === 'all' ? 'active' : ''}" data-cat="all">✨ הכל</button>
       ${Object.entries(market.categories).map(([k, c]) => `<button class="chip ${f.cat === k ? 'active' : ''}" data-cat="${k}">${c.emoji} ${c.name}</button>`).join('')}
@@ -473,15 +473,26 @@ async function pageMarket() {
 
   const drawGrid = () => {
     const q = f.q.trim().toLowerCase();
+    // החיפוש מוצא חברה גם לפי מוצר: "במבה" -> נסטלה, "מיינקראפט" -> מיקרוסופט
     const list = market.assets.filter((a) => (f.cat === 'all' || a.category === f.cat)
-      && (!q || a.name.toLowerCase().includes(q) || a.symbol.toLowerCase().includes(q) || a.about.includes(q)));
-    $app.querySelector('#grid').innerHTML = list.length ? list.map((a) => `
+      && (!q || [a.name, a.symbol, a.tagline, a.about, ...a.products].some((t) => t.toLowerCase().includes(q))));
+    $app.querySelector('#grid').innerHTML = list.length ? list.map((a) => {
+      const matched = q ? a.products.filter((p) => p.toLowerCase().includes(q)) : [];
+      const shown = [...matched, ...a.products.filter((p) => !matched.includes(p))].slice(0, 4);
+      return `
       <a class="asset-card" href="#/asset/${encodeURIComponent(a.symbol)}">
         ${owned.has(a.symbol) ? '<span class="owned-tag">✓ יש לי</span>' : ''}
-        <div class="top">${bubble(a)}<div><div class="name">${esc(a.name)}</div><div class="cat">${market.categories[a.category].name}</div></div></div>
+        <div class="top">
+          ${bubble(a)}
+          <div class="grow"><div class="name">${esc(a.name)}</div><div class="cat">${market.categories[a.category].name}</div></div>
+          <div class="price-col"><div class="price">${fmtPrice(a.price)}</div>${chg(a.changePct)}</div>
+        </div>
+        <p class="tagline">${esc(a.tagline)}</p>
+        <div class="products-label">${a.category === 'crypto' ? 'למה משתמשים בו:' : 'מוצרים שאתם מכירים:'}</div>
+        <div class="product-chips">${shown.map((p) => `<span class="product-chip ${matched.includes(p) ? 'hit' : ''}">${esc(p)}</span>`).join('')}${a.products.length > shown.length ? `<span class="product-chip more">${num(`+${a.products.length - shown.length}`)}</span>` : ''}</div>
         ${sparkline(a.spark)}
-        <div class="bottom"><div class="price">${fmtPrice(a.price)}</div>${chg(a.changePct)}</div>
-      </a>`).join('') : '<div class="empty muted" style="grid-column:1/-1">לא מצאנו כלום 🤷 נסו מילה אחרת</div>';
+      </a>`;
+    }).join('') : '<div class="empty muted" style="grid-column:1/-1">לא מצאנו כלום 🤷 נסו מילה אחרת</div>';
   };
   drawGrid();
 
@@ -525,7 +536,14 @@ async function pageAsset(symbol) {
 
     <section class="card">
       <h2>${a.category === 'crypto' ? '🪙 על המטבע' : '🏢 על החברה'}</h2>
+      <p class="tagline-big">${esc(a.tagline)}</p>
       <p>${esc(a.about)}</p>
+    </section>
+
+    <section class="card">
+      <h2>${a.category === 'crypto' ? '🧩 למה משתמשים בו' : '🛍️ המוצרים שאתם מכירים'}</h2>
+      <div class="product-chips big">${a.products.map((p) => `<span class="product-chip">${esc(p)}</span>`).join('')}</div>
+      <div class="notice hook"><span class="ico">💡</span><span><strong>הידעתם?</strong> ${esc(a.hook)}</span></div>
       ${a.category === 'crypto' ? '<div class="notice warn"><span class="ico">⚠️</span><span>קריפטו הוא השקעה מאוד תנודתית - המחיר יכול לעלות או לרדת הרבה ביום אחד.</span></div>' : ''}
       ${a.category === 'israel' ? '<div class="notice info"><span class="ico">🇮🇱</span><span>החברה נסחרת בבורסה של תל אביב, והמחיר שלה בשקלים.</span></div>' : ''}
       ${data.currency === 'USD' && a.category !== 'crypto' ? '<div class="notice info"><span class="ico">💵</span><span>המניה נסחרת בארה"ב בדולרים. אנחנו מציגים את המחיר בשקלים לפי שער הדולר.</span></div>' : ''}
