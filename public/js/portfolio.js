@@ -98,6 +98,7 @@ export function computeBadges(kid, portfolio) {
     { id: 'crypto', emoji: '🪙', name: 'חוקרי קריפטו', desc: 'קניתם מטבע קריפטו', earned: buys.some((t) => ASSET_MAP[t.symbol]?.category === 'crypto') },
     { id: 'israel', emoji: '💙', name: 'כחול-לבן', desc: 'השקעתם בישראל', earned: buys.some((t) => ASSET_MAP[t.symbol]?.il) },
     { id: 'index', emoji: '📊', name: 'סל של חברות', desc: 'השקעתם במדד', earned: buys.some((t) => ASSET_MAP[t.symbol]?.category === 'index') },
+    { id: 'commodities', emoji: '🥇', name: 'ציידי אוצרות', desc: 'השקעתם במשאב כמו זהב או נפט', earned: buys.some((t) => ASSET_MAP[t.symbol]?.category === 'commodities') },
     { id: 'bonds', emoji: '🏛️', name: 'מלווים למדינה', desc: 'השקעתם באג"ח של מדינה', earned: buys.some((t) => ASSET_MAP[t.symbol]?.category === 'bonds') },
     { id: 'green', emoji: '📈', name: 'בירוק!', desc: 'התיק שווה יותר מהסכום ההתחלתי', earned: portfolio.profit > 0.5 },
     { id: 'seller', emoji: '💰', name: 'מכירה ברווח', desc: 'מכרתם השקעה ברווח', earned: txs.some((t) => t.side === 'sell' && t.profit > 0) },

@@ -53,6 +53,7 @@ const unitWord = (asset) => unitOf(asset).many;
 const productsLabel = (a) => ({
   crypto: 'למה משתמשים בו',
   index: 'מה יש בפנים',
+  commodities: 'במה משתמשים בו',
   bonds: 'על מה המדינה מוציאה את הכסף',
 }[a.category] || 'מוצרים שאתם מכירים');
 const isFund = (a) => a.category === 'index' || a.category === 'bonds';
@@ -61,6 +62,12 @@ const actionText = (t, a) => (isFund(a)
   ? `${t.side === 'buy' ? 'השקעתי ב' : 'משכתי מ'}${a.name}`
   : `${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${a.name}`);
 const CUR_SIGN = { USD: '$', EUR: '€' };
+// המחיר המקורי בסוגריים, למשל ($3,690.30). USX = סנטים של דולר (קפה, חיטה, מיץ תפוזים)
+function nativeText(a) {
+  if (a.native == null) return '';
+  const [sign, value] = a.currency === 'USX' ? ['$', a.native / 100] : [CUR_SIGN[a.currency], a.native];
+  return sign ? ` (${num(sign + nf(2, value < 1 ? 4 : 2).format(value))})` : '';
+}
 
 // הלוגו המקורי של החברה. אם התמונה לא נטענת - מציגים את האימוג׳י במקום
 const bubble = (a, size = '') => (a.logo
@@ -809,7 +816,7 @@ function pageAsset(symbol) {
     <div>
       <div class="price-big">${fmtPrice(a.price)}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
-        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ל${unitOf(a).one} אחת${CUR_SIGN[a.currency] ? ` (${num(CUR_SIGN[a.currency] + nf(2, a.native < 1 ? 4 : 2).format(a.native))})` : ''}</span>
+        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ${unitOf(a).per}${nativeText(a)}</span>
       </div>
     </div>
 
@@ -820,20 +827,21 @@ function pageAsset(symbol) {
     </section>
 
     <section class="card">
-      <h2>${{ crypto: '🪙 על המטבע', index: '📊 על המדד', bonds: '🏛️ על ההשקעה' }[a.category] || '🏢 על החברה'}</h2>
+      <h2>${{ crypto: '🪙 על המטבע', index: '📊 על המדד', bonds: '🏛️ על ההשקעה', commodities: '⛏️ על המשאב' }[a.category] || '🏢 על החברה'}</h2>
       <p class="tagline-big">${esc(a.tagline)}</p>
       <p>${esc(a.about)}</p>
     </section>
 
     <section class="card">
-      <h2>${{ crypto: '🧩', index: '📦', bonds: '🏗️' }[a.category] || '🛍️'} ${productsLabel(a)}</h2>
+      <h2>${{ crypto: '🧩', index: '📦', bonds: '🏗️', commodities: '🧰' }[a.category] || '🛍️'} ${productsLabel(a)}</h2>
       <div class="product-chips big">${a.products.map((x) => `<span class="product-chip">${esc(x)}</span>`).join('')}${a.symbol === '^GSPC' ? `<span class="product-chip more">${num('+494')} חברות נוספות</span>` : ''}</div>
       <div class="notice hook"><span class="ico">💡</span><span><strong>הידעתם?</strong> ${esc(a.hook)}</span></div>
       ${a.category === 'crypto' ? '<div class="notice warn"><span class="ico">⚠️</span><span>קריפטו הוא השקעה מאוד תנודתית - המחיר יכול לעלות או לרדת הרבה ביום אחד.</span></div>' : ''}
       ${a.category === 'index' ? '<div class="notice info"><span class="ico">🧺</span><span>מדד אי אפשר לקנות ישירות. בעולם האמיתי קונים "קרן סל" שעוקבת אחרי המדד - וזה מה שאנחנו מדמים כאן. <a class="link" href="#/lesson/index">מה זה מדד? ←</a></span></div>' : ''}
       ${a.category === 'bonds' ? '<div class="notice info"><span class="ico">🛡️</span><span>אג"ח של מדינה יציבה היא מההשקעות הבטוחות ביותר - אבל גם מרוויחים ממנה פחות ממניות. <a class="link" href="#/lesson/bonds">איך זה עובד? ←</a></span></div>' : ''}
+      ${a.category === 'commodities' ? '<div class="notice info"><span class="ico">📦</span><span>מה קונים בעצם? בעולם האמיתי לא שומרים חביות נפט או שקי קפה בבית 😄 - משקיעים דרך חוזים או קרנות שעוקבים אחרי המחיר בבורסה. כאן אנחנו מדמים את זה לפי המחיר האמיתי. <a class="link" href="#/lesson/commodities">מה זה משאבים? ←</a></span></div>' : ''}
       ${a.currency === 'ILA' || a.currency === 'ILS' ? '<div class="notice info"><span class="ico">💙</span><span>נסחר בבורסה של תל אביב, והמחיר בשקלים.</span></div>' : ''}
-      ${a.currency === 'USD' && a.category !== 'crypto' ? '<div class="notice info"><span class="ico">💵</span><span>המחיר המקורי בדולרים. אנחנו מציגים בשקלים לפי שער הדולר, אז גם שינויים בשער הדולר משפיעים על השווי.</span></div>' : ''}
+      ${(a.currency === 'USD' || a.currency === 'USX') && a.category !== 'crypto' ?'<div class="notice info"><span class="ico">💵</span><span>המחיר המקורי בדולרים. אנחנו מציגים בשקלים לפי שער הדולר, אז גם שינויים בשער הדולר משפיעים על השווי.</span></div>' : ''}
       ${a.currency === 'EUR' ? '<div class="notice info"><span class="ico">💶</span><span>המחיר המקורי באירו. אנחנו מציגים בשקלים לפי שער האירו, אז גם שינויים בשער משפיעים על השווי.</span></div>' : ''}
     </section>
 

@@ -37,10 +37,13 @@ async function fetchChart(symbol, range) {
   throw new Error(`${symbol}: ${lastErr?.message}`);
 }
 
-// מניות בת"א נסחרות באגורות (ILA). rate = שער המטבע בשקלים (לדולר/אירו)
+// מניות בת"א נסחרות באגורות (ILA); קפה, חיטה ומיץ תפוזים - בסנטים של דולר (USX).
+// rate = שער המטבע בשקלים (לדולר/אירו)
+const fxCurrency = (currency) => (currency === 'USX' ? 'USD' : currency);
 function toIls(price, currency, rate) {
   if (currency === 'ILA') return price / 100;
   if (currency === 'ILS') return price;
+  if (currency === 'USX' && rate) return (price / 100) * rate;
   if (FX_SYMBOLS[currency] && rate) return price * rate;
   throw new Error(`unsupported currency ${currency}`);
 }
@@ -113,9 +116,9 @@ async function main() {
 
         const prevClose = quote.meta.chartPreviousClose;
         const native = quote.meta.regularMarketPrice;
-        const price = toIls(native, meta.currency, rateNow(meta.currency));
+        const price = toIls(native, meta.currency, rateNow(fxCurrency(meta.currency)));
 
-        const history = bars.map(([t, c]) => [t * 1000, r6(toIls(c, meta.currency, rateAt(meta.currency, t * 1000)))]);
+        const history = bars.map(([t, c]) => [t * 1000, r6(toIls(c, meta.currency, rateAt(fxCurrency(meta.currency), t * 1000)))]);
         if (lastIsToday) history.pop();
         history.push([now, r6(price)]);
 
