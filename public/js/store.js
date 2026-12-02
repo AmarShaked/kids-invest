@@ -95,8 +95,9 @@ function cleanName(name, exceptId) {
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`);
 
 // ---------- דמי כיס יומיים ----------
-// כל ילד יכול לקבל סכום קבוע בכל יום (לפי תאריך בישראל). גם בימים שלא נכנסים לאפליקציה
-// הכסף מצטבר, ונכנס לקופה בפעם הבאה שפותחים אותה.
+// הגדרה כללית אחת לכל הילדים (state.allowance): סכום קבוע בכל יום (לפי תאריך בישראל).
+// גם בימים שלא נכנסים לאפליקציה הכסף מצטבר, ונכנס לקופה בפעם הבאה שפותחים אותה.
+// לכל ילד נשמר עד איזה יום שולם לו (allowanceLastPaid), כדי שילד שנוסף באמצע יתחיל מהיום שלו.
 const TZ = 'Asia/Jerusalem';
 const MAX_ALLOWANCE = 1000;
 const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(t); // YYYY-MM-DD
@@ -112,27 +113,51 @@ function cleanAllowance(v) {
   return n;
 }
 
+// גרסה קודמת שמרה דמי כיס לכל ילד בנפרד - עוברים להגדרה הכללית
+if (state.allowance == null) {
+  state.allowance = Math.max(0, ...state.kids.map((k) => k.allowance || 0));
+  for (const k of state.kids) delete k.allowance;
+  if (state.parent) {
+    try { save(); } catch { /* נשמור בפעם הבאה */ }
+  }
+}
+
+export const getAllowance = () => state.allowance || 0;
+
 // מתחילים לשלם מהיום: "שולם עד אתמול"
-function startAllowance(kid, amount) {
-  if (amount > 0 && !(kid.allowance > 0)) kid.allowanceLastPaid = addDays(dayKey(), -1);
-  kid.allowance = amount;
+const startAllowanceFor = (kid) => { kid.allowanceLastPaid = addDays(dayKey(), -1); };
+
+// ההורה קובע את דמי הכיס לכל הילדים
+export function setAllowance(value) {
+  const amount = cleanAllowance(value);
+  applyAllowances(); // קודם משלמים את מה שמגיע לפי הסכום הקודם
+  // הדלקה מחדש (מ-0): מתחילים מהיום, בלי לשלם על הימים שדמי הכיס היו כבויים
+  if (amount > 0 && !(state.allowance > 0)) state.kids.forEach(startAllowanceFor);
+  state.allowance = amount;
+  save();
+  applyAllowances();
+  // את דמי הכיס של היום הראשון לא צריך להכריז - ההורה בדיוק הפעיל אותם
+  if (amount > 0) state.kids.forEach((k) => { k.pendingAllowance = null; });
+  save();
 }
 
 // מוסיף לכל ילד את דמי הכיס של הימים שעברו. מחזיר את הילדים שקיבלו כסף
 export function applyAllowances() {
+  const amount = state.allowance || 0;
+  if (amount <= 0) return [];
   const today = dayKey();
   const now = Date.now();
   const paid = [];
   for (const kid of state.kids) {
-    if (!(kid.allowance > 0) || !kid.allowanceLastPaid) continue;
+    if (!kid.allowanceLastPaid) startAllowanceFor(kid);
     const days = Math.min(366, Math.round((keyToUtc(today) - keyToUtc(kid.allowanceLastPaid)) / 864e5));
     if (days <= 0) continue;
     for (let d = days - 1; d >= 0; d--) {
       // כל יום נרשם בנפרד (בצהרי אותו יום), כדי שהגרף יראה את הכסף נכנס יום אחרי יום
-      const ts = Math.min(now, keyToUtc(addDays(today, -d)) + 10 * 3600e3);
-      kid.transactions.push({ symbol: null, side: 'deposit', quantity: 0, price: 0, total: kid.allowance, profit: null, ts });
+      const ts = Math.max(kid.createdAt, Math.min(now, keyToUtc(addDays(today, -d)) + 10 * 3600e3));
+      kid.transactions.push({ symbol: null, side: 'deposit', quantity: 0, price: 0, total: amount, profit: null, ts });
     }
-    const total = round2(kid.allowance * days);
+    const total = round2(amount * days);
     kid.cash = round2(kid.cash + total);
     kid.deposits = round2((kid.deposits || 0) + total);
     kid.allowanceLastPaid = today;
@@ -153,10 +178,9 @@ export function clearAllowanceNotice(id) {
   }
 }
 
-export async function addKid({ name, avatar, pin, startingCash, allowance }) {
+export async function addKid({ name, avatar, pin, startingCash }) {
   const clean = cleanName(name);
   if (pin) validatePin(pin);
-  const daily = cleanAllowance(allowance);
   const cash = STARTING_OPTIONS.includes(Number(startingCash)) ? Number(startingCash) : DEFAULT_STARTING_CASH;
   const kid = {
     id: newId(),
@@ -170,12 +194,11 @@ export async function addKid({ name, avatar, pin, startingCash, allowance }) {
     transactions: [],
     lessonsDone: [],
     welcomed: false,
-    allowance: 0,
     allowanceLastPaid: null,
     deposits: 0,
     pendingAllowance: null,
   };
-  startAllowance(kid, daily);
+  startAllowanceFor(kid); // אם דמי הכיס פעילים - מקבלים כבר מהיום
   state.kids.push(kid);
   save();
   applyAllowances();
@@ -185,14 +208,11 @@ export async function addKid({ name, avatar, pin, startingCash, allowance }) {
   return kid;
 }
 
-export async function updateKid(id, { name, avatar, pin, removePin, allowance }) {
+export async function updateKid(id, { name, avatar, pin, removePin }) {
   const kid = kidById(id);
   if (!kid) throw new Error('לא נמצא');
   const clean = cleanName(name, id);
   if (pin) validatePin(pin);
-  const daily = cleanAllowance(allowance);
-  applyAllowances(); // קודם משלמים את מה שמגיע לפי הסכום הישן
-  startAllowance(kid, daily);
   kid.name = clean;
   if (AVATARS.includes(avatar)) kid.avatar = avatar;
   if (removePin) kid.pin = null;
@@ -210,7 +230,7 @@ export function resetKid(id) {
     createdAt: Date.now(),
     deposits: 0,
     pendingAllowance: null,
-    allowanceLastPaid: kid.allowance > 0 ? dayKey() : null,
+    allowanceLastPaid: dayKey(), // דמי הכיס ממשיכים ממחר
   });
   save();
 }

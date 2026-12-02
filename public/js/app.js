@@ -456,7 +456,7 @@ async function pageParent() {
           <div class="grow">
             <div class="title">${esc(k.name)}${k.pin ? ' <span title="יש קוד">🔒</span>' : ''}</div>
             <div class="sub">${fmtMoney(p.total)} · <span class="${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span> · ${p.holdings.length} השקעות · ${k.lessonsDone.length}/${LESSONS.length} שיעורים</div>
-            ${k.allowance > 0 ? `<div class="sub">💰 דמי כיס: ${fmtMoney(k.allowance)} ליום · קיבל/ה עד עכשיו ${fmtMoney(p.deposits)}</div>` : ''}
+            ${p.deposits > 0 ? `<div class="sub">💰 קיבל/ה דמי כיס: ${fmtMoney(p.deposits)} עד עכשיו</div>` : ''}
           </div>
           <div class="row-actions">
             <button title="עריכה" data-edit="${esc(k.id)}">✏️</button>
@@ -468,6 +468,16 @@ async function pageParent() {
     </section>
 
     ${form ? kidFormHtml(editing) : ''}
+
+    <form class="card" id="allowance-form">
+      <h2>💰 דמי כיס יומיים</h2>
+      <p class="muted">הסכום נכנס כל יום לקופה של <strong>כל</strong> הילדים. גם בימים שלא נכנסים לאפליקציה הכסף מצטבר, וילד שמצטרף מקבל מהיום שהצטרף.</p>
+      <div class="quick">${[0, 5, 10, 20, 50].map((v) => `<button type="button" data-allow="${v}" class="${v === store.getAllowance() ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי'}</button>`).join('')}</div>
+      <div class="amount-wrap small"><input class="input" id="allowance" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${store.getAllowance()}" dir="ltr"><span class="cur">₪ ליום</span></div>
+      <p class="muted" style="font-size:14px">${store.getAllowance() > 0 ? `עכשיו: <strong>${fmtMoney(store.getAllowance())} ליום</strong> לכל ילד.` : 'עכשיו: אין דמי כיס.'}</p>
+      <div class="error-msg" id="aerr"></div>
+      <button class="btn small" type="submit" style="align-self:flex-start" id="save-allowance" disabled>שמירה</button>
+    </form>
 
     <section class="card">
       <h2>💾 גיבוי</h2>
@@ -532,6 +542,25 @@ async function pageParent() {
     }
   });
   bindRestore();
+  // דמי כיס - הגדרה כללית לכל הילדים
+  const af = $app.querySelector('#allowance-form');
+  const allowanceInput = af.querySelector('#allowance');
+  const syncAllowance = () => {
+    af.querySelectorAll('[data-allow]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.allow) === Number(allowanceInput.value)));
+    af.querySelector('#save-allowance').disabled = Number(allowanceInput.value) === store.getAllowance();
+  };
+  af.querySelectorAll('[data-allow]').forEach((b) => b.addEventListener('click', () => { allowanceInput.value = b.dataset.allow; syncAllowance(); }));
+  allowanceInput.addEventListener('input', syncAllowance);
+  af.addEventListener('submit', (e) => {
+    e.preventDefault();
+    try {
+      store.setAllowance(allowanceInput.value);
+      toast(store.getAllowance() > 0 ? `דמי כיס: ${nf(0, 2).format(store.getAllowance())} ₪ ליום לכל הילדים ✔️` : 'דמי הכיס בוטלו');
+      pageParent();
+    } catch (ex) {
+      af.querySelector('#aerr').textContent = ex.message;
+    }
+  });
   $app.querySelector('#change-pin').addEventListener('click', async () => {
     const p1 = await modal({ emoji: '🔑', title: 'קוד הורים חדש', text: '4 עד 6 ספרות', confirm: 'המשך', cancel: 'ביטול', pin: true });
     if (p1 == null) return;
@@ -586,10 +615,6 @@ function kidFormHtml(kid) {
       <div class="field"><label>סכום התחלתי</label>
         <div class="quick" id="cash-options">${store.STARTING_OPTIONS.map((v) => `<button type="button" data-cash="${v}" class="${v === store.DEFAULT_STARTING_CASH ? 'selected' : ''}">${num(nf(0, 0).format(v) + ' ₪')}</button>`).join('')}</div>
         <input type="hidden" id="cash" value="${store.DEFAULT_STARTING_CASH}"></div>`}
-      <div class="field"><label for="allowance">💰 דמי כיס יומיים</label>
-        <div class="quick">${[0, 5, 10, 20, 50].map((v) => `<button type="button" data-allow="${v}" class="${v === (kid?.allowance || 0) ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי'}</button>`).join('')}</div>
-        <div class="amount-wrap small"><input class="input" id="allowance" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${kid?.allowance || 0}" dir="ltr"><span class="cur">₪ ליום</span></div>
-        <span class="hint">כל יום הסכום הזה נכנס לקופה. גם בימים שלא נכנסים לאפליקציה הכסף מצטבר. ${kid?.allowance ? '' : 'מתחילים מהיום.'}</span></div>
       <div class="field"><label for="kpin">קוד אישי לילד/ה <span class="muted">(לא חובה)</span></label>
         <input class="input pin" id="kpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" autocomplete="new-password">
         <span class="hint">${kid?.pin ? 'יש כבר קוד. השאירו ריק כדי לא לשנות אותו.' : 'כדי שאחים לא ייכנסו אחד לחשבון של השני.'}</span>
@@ -612,10 +637,6 @@ function bindKidForm(kid) {
     f.querySelector('#cash').value = b.dataset.cash;
     f.querySelectorAll('[data-cash]').forEach((x) => x.classList.toggle('selected', x === b));
   }));
-  const allowance = f.querySelector('#allowance');
-  const markAllowance = () => f.querySelectorAll('[data-allow]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.allow) === Number(allowance.value)));
-  f.querySelectorAll('[data-allow]').forEach((b) => b.addEventListener('click', () => { allowance.value = b.dataset.allow; markAllowance(); }));
-  allowance.addEventListener('input', markAllowance);
   f.querySelector('#cancel-form').addEventListener('click', () => { ui.parentForm = null; pageParent(); });
   f.querySelector('#name').focus();
   f.addEventListener('submit', async (e) => {
@@ -624,7 +645,6 @@ function bindKidForm(kid) {
       name: f.querySelector('#name').value,
       avatar: f.querySelector('#avatar').value,
       pin: f.querySelector('#kpin').value,
-      allowance: allowance.value,
     };
     try {
       if (kid) {
@@ -694,7 +714,7 @@ async function pageHome() {
       ${p.deposits ? `<div class="hero-sub">מתוך ${fmtMoney(p.received)} שקיבלתם (${fmtMoney(p.startingCash)} בהתחלה + ${fmtMoney(p.deposits)} דמי כיס)</div>` : ''}
       <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
     </section>
-    ${kid.allowance > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(kid.allowance)}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
+    ${store.getAllowance() > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(store.getAllowance())}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
 
     <div class="stats">
       <div class="stat"><div class="ico">💵</div><div class="v">${fmtMoney(p.cash)}</div><div class="l">מזומן</div></div>
@@ -782,7 +802,7 @@ async function pageHome() {
       emoji: '💰',
       title: `קיבלתם ${fmtMoney(pending.total)} דמי כיס!`,
       text: pending.days > 1
-        ? `${pending.days} ימים × ${fmtMoney(kid.allowance)} נכנסו לקופה. מה תעשו איתם - תחסכו או תשקיעו?`
+        ? `דמי כיס של ${pending.days} ימים נכנסו לקופה. מה תעשו איתם - תחסכו או תשקיעו?`
         : 'הכסף נכנס לקופה. מה תעשו איתו - תחסכו או תשקיעו?',
       confirm: 'יופי! 🎉',
     });
