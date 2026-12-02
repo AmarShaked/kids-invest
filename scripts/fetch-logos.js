@@ -21,7 +21,8 @@ async function download(url) {
   return buf;
 }
 
-const todo = ASSETS.filter((a) => all || !fs.existsSync(path.join(outDir, `${a.symbol}.png`)));
+// לנכסים עם logoFile (מדדים, מדינות, בנק הפועלים) יש לוגו שציירנו בעצמנו - לא מורידים
+const todo = ASSETS.filter((a) => !a.logoFile && (all || !fs.existsSync(path.join(outDir, `${a.symbol}.png`))));
 
 const cryptoIds = todo.filter((a) => a.coingeckoId).map((a) => a.coingeckoId);
 let cryptoImages = {};

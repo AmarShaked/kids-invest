@@ -12,7 +12,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'public', 'data', 'prices.json');
 const UPDATE_TIMES = ['10:00', '23:30'];
 const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
-const FX_SYMBOL = 'ILS=X';
+// שערי מטבע לשקל: דולר (מניות אמריקאיות, קריפטו, אג"ח ארה"ב) ואירו (אג"ח גרמניה)
+const FX_SYMBOLS = { USD: 'ILS=X', EUR: 'EURILS=X' };
 
 async function fetchChart(symbol, range) {
   let lastErr;
@@ -36,11 +37,11 @@ async function fetchChart(symbol, range) {
   throw new Error(`${symbol}: ${lastErr?.message}`);
 }
 
-// מניות בת"א נסחרות באגורות (ILA)
-function toIls(price, currency, usdIls) {
-  if (currency === 'USD') return price * usdIls;
+// מניות בת"א נסחרות באגורות (ILA). rate = שער המטבע בשקלים (לדולר/אירו)
+function toIls(price, currency, rate) {
   if (currency === 'ILA') return price / 100;
   if (currency === 'ILS') return price;
+  if (FX_SYMBOLS[currency] && rate) return price * rate;
   throw new Error(`unsupported currency ${currency}`);
 }
 
@@ -63,26 +64,39 @@ async function main() {
   const prev = await loadPrevious();
   const now = Date.now();
 
-  let fxPoints = [];
-  let usdIls = prev?.usdIls;
-  try {
-    const fx = await fetchChart(FX_SYMBOL, '6mo');
-    usdIls = fx.meta.regularMarketPrice;
-    fxPoints = fx.timestamp.map((t, i) => [t * 1000, fx.indicators.quote[0].close[i]]).filter(([, v]) => v);
-  } catch (err) {
-    console.warn('[fx]', err.message);
+  // לכל מטבע: השער העדכני + היסטוריה (כדי להמיר את הגרף לפי השער של אותו יום)
+  const fx = {};
+  for (const [cur, symbol] of Object.entries(FX_SYMBOLS)) {
+    fx[cur] = { rate: prev?.fx?.[cur] ?? (cur === 'USD' ? prev?.usdIls : null), points: [] };
+    try {
+      const c = await fetchChart(symbol, '6mo');
+      fx[cur].rate = c.meta.regularMarketPrice;
+      fx[cur].points = c.timestamp.map((t, i) => [t * 1000, c.indicators.quote[0].close[i]]).filter(([, v]) => v);
+    } catch (err) {
+      console.warn('[fx]', err.message);
+    }
   }
-  if (!usdIls) throw new Error('אין שער דולר');
-  const fxAt = (ts) => {
-    let v = fxPoints[0]?.[1] ?? usdIls;
-    for (const [t, rate] of fxPoints) {
+  if (!fx.USD.rate) throw new Error('אין שער דולר');
+  const rateNow = (cur) => fx[cur]?.rate;
+  const rateAt = (cur, ts) => {
+    const f = fx[cur];
+    if (!f) return undefined;
+    let v = f.points[0]?.[1] ?? f.rate;
+    for (const [t, rate] of f.points) {
       if (t > ts) break;
       v = rate;
     }
     return v;
   };
+  const usdIls = fx.USD.rate;
 
-  const out = { updatedAt: now, usdIls, updateTimes: UPDATE_TIMES, assets: {} };
+  const out = {
+    updatedAt: now,
+    usdIls,
+    fx: Object.fromEntries(Object.entries(fx).map(([k, v]) => [k, v.rate])),
+    updateTimes: UPDATE_TIMES,
+    assets: {},
+  };
   let fresh = 0;
   const failed = [];
 
@@ -99,9 +113,9 @@ async function main() {
 
         const prevClose = quote.meta.chartPreviousClose;
         const native = quote.meta.regularMarketPrice;
-        const price = toIls(native, meta.currency, usdIls);
+        const price = toIls(native, meta.currency, rateNow(meta.currency));
 
-        const history = bars.map(([t, c]) => [t * 1000, r6(toIls(c, meta.currency, fxAt(t * 1000)))]);
+        const history = bars.map(([t, c]) => [t * 1000, r6(toIls(c, meta.currency, rateAt(meta.currency, t * 1000)))]);
         if (lastIsToday) history.pop();
         history.push([now, r6(price)]);
 

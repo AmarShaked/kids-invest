@@ -1,5 +1,5 @@
 // משקיעון - כל האפליקציה רצה בדפדפן. הנתונים נשמרים ב-localStorage, המחירים מגיעים מ-data/prices.json
-import { ASSETS, ASSET_MAP, CATEGORIES } from './assets.js';
+import { ASSETS, ASSET_MAP, CATEGORIES, unitOf } from './assets.js';
 import { LESSONS } from './lessons.js';
 import * as store from './store.js';
 import { portfolioOf, valueHistory, computeBadges } from './portfolio.js';
@@ -49,7 +49,18 @@ function fmtWhen(ts) {
 }
 const fmtDate = (ts) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'short' }).format(new Date(ts));
 
-const unitWord = (asset) => (asset.category === 'crypto' ? 'מטבעות' : 'מניות');
+const unitWord = (asset) => unitOf(asset).many;
+const productsLabel = (a) => ({
+  crypto: 'למה משתמשים בו',
+  index: 'מה יש בפנים',
+  bonds: 'על מה המדינה מוציאה את הכסף',
+}[a.category] || 'מוצרים שאתם מכירים');
+const isFund = (a) => a.category === 'index' || a.category === 'bonds';
+// "קניתי קוקה-קולה" אבל "השקעתי במדינת ישראל"
+const actionText = (t, a) => (isFund(a)
+  ? `${t.side === 'buy' ? 'השקעתי ב' : 'משכתי מ'}${a.name}`
+  : `${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${a.name}`);
+const CUR_SIGN = { USD: '$', EUR: '€' };
 
 // הלוגו המקורי של החברה. אם התמונה לא נטענת - מציגים את האימוג׳י במקום
 const bubble = (a, size = '') => (a.logo
@@ -585,6 +596,8 @@ function bindKidForm(kid) {
 // ================= הבית שלי =================
 const TIPS = [
   'לא שמים את כל הביצים בסל אחד - כדאי לפזר את הכסף בין כמה חברות.',
+  'לא יודעים במה לבחור? מדד כמו S&P 500 הוא דרך פשוטה להשקיע בהרבה חברות ביחד.',
+  'אג"ח של מדינה (להלוות לה כסף) היא השקעה רגועה: גדלה לאט, אבל כמעט לא נופלת.',
   'מחירים עולים ויורדים כל יום. משקיעים טובים לא נבהלים מכל ירידה.',
   'לפני שקונים מניה, שאלו את עצמכם: האם אני מבין מה החברה הזאת עושה?',
   'קריפטו יכול לקפוץ מאוד למעלה - וגם ליפול מאוד למטה. זהירות!',
@@ -680,7 +693,7 @@ async function pageHome() {
         if (!a) return '';
         return `<div class="row">
           <div class="bubble" style="background:${t.side === 'buy' ? 'var(--green-soft)' : 'var(--red-soft)'}">${t.side === 'buy' ? '🛒' : '💸'}</div>
-          <div class="grow"><div class="title">${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${esc(a.name)}</div><div class="sub">${num(fmtQty(t.quantity))} ${unitWord(a)} · ${fmtWhen(t.ts)}</div></div>
+          <div class="grow"><div class="title">${esc(actionText(t, a))}</div><div class="sub">${num(fmtQty(t.quantity))} ${unitWord(a)} · ${fmtWhen(t.ts)}</div></div>
           <div class="end"><div class="title">${fmtMoney(t.total)}</div>${t.profit != null ? `<span class="chg ${dir(t.profit)}">${fmtMoney(t.profit, { sign: true })}</span>` : ''}</div>
         </div>`;
       }).join('')}</div>
@@ -716,19 +729,14 @@ function pageMarket() {
       <button class="chip ${f.cat === 'all' ? 'active' : ''}" data-cat="all">✨ הכל</button>
       ${Object.entries(CATEGORIES).map(([k, c]) => `<button class="chip ${f.cat === k ? 'active' : ''}" data-cat="${k}">${c.emoji} ${c.name}</button>`).join('')}
     </div>
-    <div class="grid" id="grid"></div>
+    <div id="grid"></div>
     ${updateNote()}
   `);
 
-  const drawGrid = () => {
-    const q = f.q.trim().toLowerCase();
-    // החיפוש מוצא חברה גם לפי מוצר: "במבה" -> נסטלה, "מיינקראפט" -> מיקרוסופט
-    const list = items.filter((a) => (f.cat === 'all' || a.category === f.cat)
-      && (!q || [a.name, a.symbol, a.tagline, a.about, ...a.products].some((t) => t.toLowerCase().includes(q))));
-    $app.querySelector('#grid').innerHTML = list.length ? list.map((a) => {
-      const matched = q ? a.products.filter((p) => p.toLowerCase().includes(q)) : [];
-      const shown = [...matched, ...a.products.filter((p) => !matched.includes(p))].slice(0, 4);
-      return `
+  const card = (a, q) => {
+    const matched = q ? a.products.filter((p) => p.toLowerCase().includes(q)) : [];
+    const shown = [...matched, ...a.products.filter((p) => !matched.includes(p))].slice(0, 4);
+    return `
       <a class="asset-card" href="#/asset/${encodeURIComponent(a.symbol)}">
         ${owned.has(a.symbol) ? '<span class="owned-tag">✓ יש לי</span>' : ''}
         <div class="top">
@@ -737,11 +745,36 @@ function pageMarket() {
           <div class="price-col"><div class="price">${fmtPrice(a.price)}</div>${chg(a.changePct)}</div>
         </div>
         <p class="tagline">${esc(a.tagline)}</p>
-        <div class="products-label">${a.category === 'crypto' ? 'למה משתמשים בו:' : 'מוצרים שאתם מכירים:'}</div>
+        <div class="products-label">${productsLabel(a)}:</div>
         <div class="product-chips">${shown.map((p) => `<span class="product-chip ${matched.includes(p) ? 'hit' : ''}">${esc(p)}</span>`).join('')}${a.products.length > shown.length ? `<span class="product-chip more">${num(`+${a.products.length - shown.length}`)}</span>` : ''}</div>
         ${sparkline(a.spark)}
       </a>`;
-    }).join('') : '<div class="empty muted" style="grid-column:1/-1">לא מצאנו כלום 🤷 נסו מילה אחרת</div>';
+  };
+  // הסבר קצר בראש הקטגוריות "מדדים" ו"להשקיע במדינה"
+  const explainer = (key) => {
+    const c = CATEGORIES[key];
+    return c.explain ? `<div class="notice info explainer"><span class="ico">${c.emoji}</span><span><strong>${c.name}:</strong> ${c.explain} ${c.lesson ? `<a class="link" href="#/lesson/${c.lesson}">לשיעור הקצר ←</a>` : ''}</span></div>` : '';
+  };
+  const inCat = (a, key) => (key === 'israel' ? a.il : a.category === key);
+
+  const drawGrid = () => {
+    const q = f.q.trim().toLowerCase();
+    const el = $app.querySelector('#grid');
+    // בלי חיפוש ובלי סינון: מציגים לפי קטגוריות, כל אחת בכותרת משלה
+    if (f.cat === 'all' && !q) {
+      el.innerHTML = Object.entries(CATEGORIES).map(([k, c]) => `
+        <section class="market-section">
+          <h2 class="section-title">${c.emoji} ${c.name}</h2>
+          ${explainer(k)}
+          <div class="grid">${items.filter((a) => a.category === k).map((a) => card(a)).join('')}</div>
+        </section>`).join('');
+      return;
+    }
+    // החיפוש מוצא חברה גם לפי מוצר: "במבה" -> נסטלה, "מיינקראפט" -> מיקרוסופט
+    const list = items.filter((a) => (f.cat === 'all' || inCat(a, f.cat))
+      && (!q || [a.name, a.symbol, a.tagline, a.about, ...a.products].some((t) => t.toLowerCase().includes(q))));
+    el.innerHTML = (f.cat !== 'all' ? explainer(f.cat) : '')
+      + `<div class="grid">${list.length ? list.map((a) => card(a, q)).join('') : '<div class="empty muted" style="grid-column:1/-1">לא מצאנו כלום 🤷 נסו מילה אחרת</div>'}</div>`;
   };
   drawGrid();
 
@@ -776,7 +809,7 @@ function pageAsset(symbol) {
     <div>
       <div class="price-big">${fmtPrice(a.price)}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
-        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ל${a.category === 'crypto' ? 'מטבע' : 'מניה'} אחת${a.currency === 'USD' ? ` (${num('$' + nf(2, a.native < 1 ? 4 : 2).format(a.native))})` : ''}</span>
+        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ל${unitOf(a).one} אחת${CUR_SIGN[a.currency] ? ` (${num(CUR_SIGN[a.currency] + nf(2, a.native < 1 ? 4 : 2).format(a.native))})` : ''}</span>
       </div>
     </div>
 
@@ -787,18 +820,21 @@ function pageAsset(symbol) {
     </section>
 
     <section class="card">
-      <h2>${a.category === 'crypto' ? '🪙 על המטבע' : '🏢 על החברה'}</h2>
+      <h2>${{ crypto: '🪙 על המטבע', index: '📊 על המדד', bonds: '🏛️ על ההשקעה' }[a.category] || '🏢 על החברה'}</h2>
       <p class="tagline-big">${esc(a.tagline)}</p>
       <p>${esc(a.about)}</p>
     </section>
 
     <section class="card">
-      <h2>${a.category === 'crypto' ? '🧩 למה משתמשים בו' : '🛍️ המוצרים שאתם מכירים'}</h2>
-      <div class="product-chips big">${a.products.map((x) => `<span class="product-chip">${esc(x)}</span>`).join('')}</div>
+      <h2>${{ crypto: '🧩', index: '📦', bonds: '🏗️' }[a.category] || '🛍️'} ${productsLabel(a)}</h2>
+      <div class="product-chips big">${a.products.map((x) => `<span class="product-chip">${esc(x)}</span>`).join('')}${a.symbol === '^GSPC' ? `<span class="product-chip more">${num('+494')} חברות נוספות</span>` : ''}</div>
       <div class="notice hook"><span class="ico">💡</span><span><strong>הידעתם?</strong> ${esc(a.hook)}</span></div>
       ${a.category === 'crypto' ? '<div class="notice warn"><span class="ico">⚠️</span><span>קריפטו הוא השקעה מאוד תנודתית - המחיר יכול לעלות או לרדת הרבה ביום אחד.</span></div>' : ''}
-      ${a.category === 'israel' ? '<div class="notice info"><span class="ico">🇮🇱</span><span>החברה נסחרת בבורסה של תל אביב, והמחיר שלה בשקלים.</span></div>' : ''}
-      ${a.currency === 'USD' && a.category !== 'crypto' ? '<div class="notice info"><span class="ico">💵</span><span>המניה נסחרת בארה"ב בדולרים. אנחנו מציגים את המחיר בשקלים לפי שער הדולר.</span></div>' : ''}
+      ${a.category === 'index' ? '<div class="notice info"><span class="ico">🧺</span><span>מדד אי אפשר לקנות ישירות. בעולם האמיתי קונים "קרן סל" שעוקבת אחרי המדד - וזה מה שאנחנו מדמים כאן. <a class="link" href="#/lesson/index">מה זה מדד? ←</a></span></div>' : ''}
+      ${a.category === 'bonds' ? '<div class="notice info"><span class="ico">🛡️</span><span>אג"ח של מדינה יציבה היא מההשקעות הבטוחות ביותר - אבל גם מרוויחים ממנה פחות ממניות. <a class="link" href="#/lesson/bonds">איך זה עובד? ←</a></span></div>' : ''}
+      ${a.currency === 'ILA' || a.currency === 'ILS' ? '<div class="notice info"><span class="ico">💙</span><span>נסחר בבורסה של תל אביב, והמחיר בשקלים.</span></div>' : ''}
+      ${a.currency === 'USD' && a.category !== 'crypto' ? '<div class="notice info"><span class="ico">💵</span><span>המחיר המקורי בדולרים. אנחנו מציגים בשקלים לפי שער הדולר, אז גם שינויים בשער הדולר משפיעים על השווי.</span></div>' : ''}
+      ${a.currency === 'EUR' ? '<div class="notice info"><span class="ico">💶</span><span>המחיר המקורי באירו. אנחנו מציגים בשקלים לפי שער האירו, אז גם שינויים בשער משפיעים על השווי.</span></div>' : ''}
     </section>
 
     ${h ? `
