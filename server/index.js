@@ -5,7 +5,7 @@ import { db, tx, getMeta } from './db.js';
 import { ASSETS, ASSET_MAP, CATEGORIES } from './assets.js';
 import { LESSONS, LESSON_MAP } from './lessons.js';
 import { PORT, STARTING_CASH, UPDATE_TIMES, ADMIN_KEY, TIMEZONE } from './config.js';
-import { startScheduler, updatePrices, ensureFresh } from './prices.js';
+import { startScheduler, updatePrices, ensureFresh, isUpdateDue } from './prices.js';
 import { portfolioOf, getQuoteMap, allUserValues } from './portfolio.js';
 import { computeBadges } from './badges.js';
 import { signup, login, logout, authOptional, authRequired, HttpError, AVATARS } from './auth.js';
@@ -66,6 +66,17 @@ app.get('/api/config', wrap(() => ({
 })));
 
 app.get('/api/health', wrap(() => ({ ok: true, ...priceInfo() })));
+
+// "שעון מעורר": משימה מתוזמנת ב-GitHub קוראת לכאן אחרי 10:00 ו-23:30 כדי להעיר את השרת.
+// מעדכן רק אם באמת הגיע הזמן, ולכן בטוח שזה פתוח לכולם.
+app.get('/api/tick', wrap(async () => {
+  let updated = false;
+  if (isUpdateDue()) {
+    await updatePrices();
+    updated = true;
+  }
+  return { ok: true, updated, ...priceInfo() };
+}));
 
 // ---------- משתמשים ----------
 app.post('/api/signup', wrap((req) => ({ token: signup(req.body || {}) })));

@@ -6,7 +6,6 @@ import { allUserValues } from './portfolio.js';
 
 const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const FX_SYMBOL = 'ILS=X'; // שער דולר-שקל
-const STALE_MS = 13 * 60 * 60 * 1000; // אם עברו יותר מ-13 שעות מהעדכון האחרון - מעדכנים
 const RETRY_AFTER_FAIL_MS = 10 * 60 * 1000;
 
 async function fetchChart(symbol, range) {
@@ -144,35 +143,60 @@ async function doUpdate() {
   return { updated: ok.length, total: ASSETS.length, usdIls };
 }
 
-// אם השרת "ישן" (למשל באחסון חינמי) - מעדכנים כשמישהו נכנס והמחירים ישנים
-export function ensureFresh() {
-  const last = Number(getMeta('last_update') || 0);
-  const lastAttempt = Number(getMeta('last_attempt') || 0);
-  if (Date.now() - last > STALE_MS && Date.now() - lastAttempt > RETRY_AFTER_FAIL_MS) {
-    updatePrices().catch((err) => console.error('[prices] update failed:', err.message));
-  }
+// ---------- תזמון ----------
+// הכלל: אם מאז העדכון האחרון עברה אחת משעות העדכון (10:00 / 23:30 שעון ישראל) - מעדכנים.
+// זה עובד גם כשהשרת כבוי רוב הזמן (Fly.io מכבה אותו כשאין משתמשים): ברגע שהוא מתעורר,
+// הוא משלים את העדכון שפספס.
+
+function tzParts(ts) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: TIMEZONE, year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+    }).formatToParts(new Date(ts)).map((x) => [x.type, Number(x.value)]),
+  );
+  return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute };
 }
 
-function nowInTz() {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    }).formatToParts(new Date()).map((p) => [p.type, p.value]),
-  );
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+// שעה מקומית (לפי TIMEZONE) -> חותמת זמן אמיתית, כולל שעון קיץ
+function zonedToUtc(y, mo, d, h, mi) {
+  const target = Date.UTC(y, mo - 1, d, h, mi);
+  let guess = target;
+  for (let i = 0; i < 2; i++) {
+    const p = tzParts(guess);
+    guess -= Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi) - target;
+  }
+  return guess;
+}
+
+// מתי הייתה שעת העדכון האחרונה שכבר עברה
+export function lastScheduledTime(now = Date.now()) {
+  let latest = 0;
+  for (const dayBack of [0, 1]) {
+    const p = tzParts(now - dayBack * 864e5);
+    for (const t of UPDATE_TIMES) {
+      const [h, mi] = t.split(':').map(Number);
+      const ts = zonedToUtc(p.y, p.mo, p.d, h, mi);
+      if (ts <= now && ts > latest) latest = ts;
+    }
+  }
+  return latest;
+}
+
+export function isUpdateDue() {
+  return Number(getMeta('last_update') || 0) < lastScheduledTime();
+}
+
+export function ensureFresh() {
+  const lastAttempt = Number(getMeta('last_attempt') || 0);
+  if (isUpdateDue() && Date.now() - lastAttempt > RETRY_AFTER_FAIL_MS) {
+    updatePrices().catch((err) => console.error('[prices] update failed:', err.message));
+  }
 }
 
 export function startScheduler() {
   // בהפעלה הראשונה (בלי מחירים) מושכים מיד
   if (!getMeta('last_update')) setMeta('last_attempt', 0);
   ensureFresh();
-  setInterval(() => {
-    const { date, time } = nowInTz();
-    const slot = `${date} ${time}`;
-    if (UPDATE_TIMES.includes(time) && getMeta('last_slot') !== slot) {
-      setMeta('last_slot', slot);
-      updatePrices().catch((err) => console.error('[prices] scheduled update failed:', err.message));
-    }
-  }, 20_000).unref();
+  setInterval(ensureFresh, 30_000).unref();
 }

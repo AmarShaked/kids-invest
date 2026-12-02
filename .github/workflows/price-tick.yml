@@ -1,0 +1,22 @@
+# "שעון מעורר" למחירים: השרת ב-Fly.io נכבה כשאין משתמשים, אז פעמיים ביום
+# מעירים אותו כדי שיעדכן מחירים ויצלם את שווי התיקים (בשביל הגרף).
+# השעות ב-UTC: 08:10 ו-21:40 = אחרי 10:00 ו-23:30 בישראל (חורף וקיץ).
+name: Price update tick
+
+on:
+  schedule:
+    - cron: '10 8 * * *'
+    - cron: '40 21 * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: fly.toml
+      - name: Wake the app and update prices
+        run: |
+          APP=$(sed -n 's/^app = "\(.*\)"/\1/p' fly.toml)
+          curl -fsS --retry 5 --retry-delay 15 --retry-all-errors --max-time 120 "https://$APP.fly.dev/api/tick"
