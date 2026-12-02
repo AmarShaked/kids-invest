@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ASSETS } from '../server/assets.js';
+import { ASSETS } from '../public/js/assets.js';
 
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'logos');
 fs.mkdirSync(outDir, { recursive: true });

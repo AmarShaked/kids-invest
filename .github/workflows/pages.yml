@@ -1,0 +1,54 @@
+# מפרסם את האתר ב-GitHub Pages:
+# - בכל push ל-main
+# - פעמיים ביום, אחרי 10:00 ו-23:30 שעון ישראל (08:10 ו-21:40 UTC, מתאים גם לשעון קיץ), כדי לעדכן מחירים
+# בכל ריצה מושכים מחירים טריים ל-public/data/prices.json ומפרסמים את התיקייה public.
+name: Publish site + prices
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '10 8 * * *'
+    - cron: '40 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch prices
+        env:
+          # אם Yahoo לא עונה - ממשיכים עם המחירים שכבר באתר
+          PREV_PRICES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/prices.json
+        run: node scripts/update-prices.js
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

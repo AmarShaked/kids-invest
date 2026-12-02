@@ -250,6 +250,7 @@ export const ASSETS = [
 
 // הלוגו של כל חברה נשמר ב-public/logos (מורידים עם: npm run fetch-logos)
 // logoBg = צבע רקע ללוגואים לבנים, שלא ייעלמו על רקע לבן
-for (const a of ASSETS) a.logo = `/logos/${a.symbol}.png`;
+// (נתיב יחסי - כדי שיעבוד גם בכתובת של GitHub Pages: user.github.io/kids-invest/)
+for (const a of ASSETS) a.logo = `logos/${a.symbol}.png`;
 
 export const ASSET_MAP = Object.fromEntries(ASSETS.map((a) => [a.symbol, a]));

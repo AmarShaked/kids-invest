@@ -1,0 +1,1058 @@
+// משקיעון - כל האפליקציה רצה בדפדפן. הנתונים נשמרים ב-localStorage, המחירים מגיעים מ-data/prices.json
+import { ASSETS, ASSET_MAP, CATEGORIES } from './assets.js';
+import { LESSONS } from './lessons.js';
+import * as store from './store.js';
+import { portfolioOf, valueHistory, computeBadges } from './portfolio.js';
+
+const $app = document.getElementById('app');
+const ui = { marketFilter: { cat: 'all', q: '' }, parentUnlocked: false, parentForm: null };
+
+// ================= עזרים =================
+const prefs = {
+  get(k) { try { return localStorage.getItem(`mashkiyon:pref:${k}`); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(`mashkiyon:pref:${k}`, v); } catch { /* ignore */ } },
+};
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = (min, max) => new Intl.NumberFormat('he-IL', { minimumFractionDigits: min, maximumFractionDigits: max });
+const num = (s) => `<span class="num">${s}</span>`;
+
+function fmtMoney(n, { sign = false } = {}) {
+  const abs = Math.abs(n);
+  const s = (abs >= 1000 ? nf(0, 0) : nf(2, 2)).format(abs);
+  const prefix = n < -0.004 ? '-' : sign && n > 0.004 ? '+' : '';
+  return num(`${prefix}${s} ₪`);
+}
+const fmtPrice = (n) => (n == null ? '—' : num(`${(n < 1 ? nf(2, 4) : nf(2, 2)).format(n)} ₪`));
+function fmtPct(n) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return num(`${n > 0.004 ? '+' : n < -0.004 ? '-' : ''}${nf(1, 2).format(Math.abs(n))}%`);
+}
+function fmtQty(n) {
+  if (n >= 100) return nf(0, 2).format(n);
+  if (n >= 1) return nf(0, 3).format(n);
+  return new Intl.NumberFormat('he-IL', { maximumSignificantDigits: 3 }).format(n);
+}
+const dir = (n) => (n > 0.004 ? 'up' : n < -0.004 ? 'down' : 'flat');
+const arrow = (n) => (n > 0.004 ? '▲' : n < -0.004 ? '▼' : '●');
+const chg = (n) => (n == null ? '' : `<span class="chg ${dir(n)}">${arrow(n)} ${fmtPct(n)}</span>`);
+
+const TZ = 'Asia/Jerusalem';
+const dayKey = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(t);
+function fmtWhen(ts) {
+  if (!ts) return 'עדיין לא';
+  const d = new Date(ts);
+  const time = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d);
+  if (dayKey(d) === dayKey(new Date())) return `היום ב־${time}`;
+  if (dayKey(d) === dayKey(new Date(Date.now() - 864e5))) return `אתמול ב־${time}`;
+  return `${new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'numeric' }).format(d)} ב־${time}`;
+}
+const fmtDate = (ts) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'short' }).format(new Date(ts));
+
+const unitWord = (asset) => (asset.category === 'crypto' ? 'מטבעות' : 'מניות');
+
+// הלוגו המקורי של החברה. אם התמונה לא נטענת - מציגים את האימוג׳י במקום
+const bubble = (a, size = '') => (a.logo
+  ? `<div class="bubble logo ${size}" style="background:${esc(a.logoBg || '#fff')}" data-emoji="${esc(a.emoji)}"><img src="${esc(a.logo)}" alt="${esc(a.name)}" loading="lazy" decoding="async"></div>`
+  : `<div class="bubble ${size}" style="background:${esc(a.color)}1f">${esc(a.emoji)}</div>`);
+const avatarBubble = (kid) => `<div class="bubble" style="background:#f3f2ff">${esc(kid.avatar)}</div>`;
+
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  const box = img?.parentElement;
+  if (img?.tagName === 'IMG' && box?.classList.contains('logo')) {
+    box.classList.remove('logo');
+    box.style.background = '#f3f2ff';
+    box.textContent = box.dataset.emoji;
+  }
+}, true);
+
+// ================= מחירים =================
+let prices = null;
+let pricesFetchedAt = 0;
+
+async function loadPrices() {
+  if (prices && Date.now() - pricesFetchedAt < 10 * 60 * 1000) return prices;
+  try {
+    const res = await fetch('data/prices.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.status);
+    prices = await res.json();
+    pricesFetchedAt = Date.now();
+  } catch {
+    if (!prices) prices = { updatedAt: null, updateTimes: ['10:00', '23:30'], assets: {} };
+  }
+  return prices;
+}
+
+function marketItem(a) {
+  const q = prices.assets[a.symbol];
+  const monthAgo = Date.now() - 30 * 864e5;
+  return {
+    ...a,
+    price: q?.price ?? null,
+    changePct: q?.changePct ?? null,
+    native: q?.native ?? null,
+    currency: q?.currency ?? null,
+    history: q?.history || [],
+    spark: (q?.history || []).filter(([t]) => t >= monthAgo).map(([, p]) => p),
+  };
+}
+
+// ================= UI קטנים =================
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function confetti(emojis = ['🎉', '💰', '⭐', '🪙', '✨']) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < 28; i++) {
+    const s = document.createElement('span');
+    s.className = 'confetti';
+    s.textContent = emojis[i % emojis.length];
+    s.style.left = `${Math.random() * 100}vw`;
+    s.style.animationDuration = `${1.6 + Math.random() * 1.4}s`;
+    s.style.animationDelay = `${Math.random() * 0.4}s`;
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 3500);
+  }
+}
+
+// חלון קופץ. עם pin: true יש בו שדה לקוד ומוחזר הקוד שהוקלד (או null)
+function modal({ emoji, title, text, confirm, cancel, confirmClass = '', pin = false }) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    root.innerHTML = `
+      <div class="modal-backdrop">
+        <form class="modal" role="dialog" aria-modal="true">
+          ${emoji ? `<div class="big-emoji">${emoji}</div>` : ''}
+          <h2>${title}</h2>
+          ${text ? `<p class="muted">${text}</p>` : ''}
+          ${pin ? '<input class="input pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" autocomplete="off" required>' : ''}
+          <div class="actions">
+            ${cancel ? `<button type="button" class="btn ghost" data-r="0">${cancel}</button>` : ''}
+            <button type="submit" class="btn ${confirmClass}">${confirm || 'אישור'}</button>
+          </div>
+        </form>
+      </div>`;
+    const close = (r) => { root.innerHTML = ''; resolve(r); };
+    const form = root.querySelector('form');
+    const input = root.querySelector('input');
+    form.addEventListener('submit', (e) => { e.preventDefault(); close(pin ? input.value : true); });
+    root.querySelector('.modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.dataset.r === '0' || e.target.classList.contains('modal-backdrop')) close(pin ? null : false);
+    });
+    (input || root.querySelector('[type=submit]')).focus();
+  });
+}
+
+// ================= גרפים =================
+const charts = new Map();
+
+function lineChart(points, { height = 220, empty = 'אין עדיין מספיק נתונים לגרף' } = {}) {
+  if (!points || points.length < 2) return `<div class="chart-empty">${empty}</div>`;
+  const W = 600, H = height, padT = 14, padB = 10;
+  const vals = points.map((p) => p.value);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  if (max - min < 1e-9) { max += 1; min -= 1; }
+  const n = points.length;
+  const x = (i) => (i / (n - 1)) * W;
+  const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+  const color = vals[n - 1] >= vals[0] ? 'var(--green)' : 'var(--red)';
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
+  const id = `c${Math.random().toString(36).slice(2, 8)}`;
+  charts.set(id, { points, x });
+  return `
+    <div class="chart" data-chart="${id}">
+      <div class="chart-tip"></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="aspect-ratio:${W}/${H}" aria-hidden="true">
+        <defs><linearGradient id="g${id}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient></defs>
+        <path d="${line}L${W},${H}L0,${H}Z" fill="url(#g${id})"/>
+        <path d="${line}" fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+        <line class="hl" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" visibility="hidden"/>
+      </svg>
+      <div class="axis"><span>${fmtDate(points[0].ts)}</span><span>${fmtDate(points[n - 1].ts)}</span></div>
+    </div>`;
+}
+
+function attachCharts(root = $app) {
+  root.querySelectorAll('.chart[data-chart]').forEach((el) => {
+    const c = charts.get(el.dataset.chart);
+    if (!c) return;
+    const svg = el.querySelector('svg');
+    const tip = el.querySelector('.chart-tip');
+    const hl = el.querySelector('.hl');
+    const move = (e) => {
+      const r = svg.getBoundingClientRect();
+      const rel = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const i = Math.round(rel * (c.points.length - 1));
+      const p = c.points[i];
+      hl.setAttribute('x1', c.x(i));
+      hl.setAttribute('x2', c.x(i));
+      hl.setAttribute('visibility', 'visible');
+      tip.innerHTML = `${fmtDate(p.ts)} · ${p.value < 1 ? fmtPrice(p.value) : fmtMoney(p.value)}`;
+      tip.style.left = `${Math.min(r.width - 60, Math.max(60, rel * r.width))}px`;
+      el.classList.add('hovering');
+    };
+    const leave = () => { el.classList.remove('hovering'); hl.setAttribute('visibility', 'hidden'); };
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', leave);
+  });
+}
+
+function sparkline(values) {
+  if (!values || values.length < 2) return '<svg class="spark"></svg>';
+  const min = Math.min(...values), max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(1)},${(28 - ((v - min) / span) * 26).toFixed(1)}`).join(' ');
+  const color = values.at(-1) >= values[0] ? 'var(--green)' : 'var(--red)';
+  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+
+// ================= מבנה העמוד =================
+const NAV = [
+  ['#/', '🏠', 'הבית שלי', 'home'],
+  ['#/market', '🛍️', 'השוק', 'market'],
+  ['#/leaders', '🏆', 'מובילים', 'leaders'],
+  ['#/learn', '📚', 'לומדים', 'learn'],
+];
+
+function render(active, content, { nav = true } = {}) {
+  charts.clear();
+  document.querySelector('.menu')?.remove();
+  const kid = store.activeKid();
+  $app.innerHTML = `
+    <header class="topbar">
+      <a href="#/" class="logo">💰 משקיעון</a>
+      ${kid && nav ? `<div class="top-cash" title="כסף מזומן">💵 ${fmtMoney(kid.cash)}</div>
+      <button class="avatar-btn" id="avatar-btn" aria-label="תפריט">${esc(kid.avatar)}</button>` : ''}
+    </header>
+    <main class="${nav ? '' : 'no-nav'}">${content}</main>
+    ${nav ? `<nav class="bottom-nav">
+      ${NAV.map(([href, ico, label, key]) => `<a href="${href}" class="${active === key ? 'active' : ''}"><span class="ico">${ico}</span>${label}</a>`).join('')}
+    </nav>` : ''}`;
+  bindMenu();
+  attachCharts();
+}
+
+function bindMenu() {
+  const btn = document.getElementById('avatar-btn');
+  if (!btn) return;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const existing = document.querySelector('.menu');
+    if (existing) return existing.remove();
+    const kid = store.activeKid();
+    const menu = document.createElement('div');
+    menu.className = 'menu';
+    menu.innerHTML = `
+      <div><strong>${esc(kid.avatar)} ${esc(kid.name)}</strong></div>
+      <div class="muted" style="font-size:13px">במשחק מאז ${new Date(kid.createdAt).toLocaleDateString('he-IL')}</div>
+      <button class="btn ghost small" id="switch">🔄 החלפת משתמש</button>
+      <a class="btn ghost small" href="#/parent">🔒 אזור הורים</a>`;
+    document.body.appendChild(menu);
+    menu.querySelector('#switch').addEventListener('click', () => {
+      store.logoutKid();
+      menu.remove();
+      go('#/profiles');
+    });
+    menu.querySelector('a').addEventListener('click', () => menu.remove());
+    setTimeout(() => document.addEventListener('click', function off(ev) {
+      if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', off); }
+    }), 0);
+  });
+}
+
+function updateNote() {
+  const times = (prices.updateTimes || []).join(' ו-');
+  return `<p class="update-note">🕒 המחירים עודכנו ${fmtWhen(prices.updatedAt)} · מתעדכנים פעמיים ביום (${times})<br>הכסף וירטואלי, המחירים אמיתיים. זה משחק ולא ייעוץ השקעות.</p>`;
+}
+
+// ================= הגדרה ראשונה (הורה) =================
+function pageSetup() {
+  render('', `
+    <div class="landing-hero">
+      <div class="logo-big">💰</div>
+      <h1>משקיעון</h1>
+      <p>לומדים להשקיע - בכסף של משחק!</p>
+    </div>
+    <div class="perks">
+      <div class="perk"><span>🎁</span><div>כל ילד מקבל קופה וירטואלית</div></div>
+      <div class="perk"><span>🛍️</span><div>קונים מניות של חברות שמכירים</div></div>
+      <div class="perk"><span>📈</span><div>מחירים אמיתיים, פעמיים ביום</div></div>
+      <div class="perk"><span>🏆</span><div>מתחרים בין האחים</div></div>
+    </div>
+    <form class="card" id="setup">
+      <h2>👋 הגדרה ראשונה - להורה</h2>
+      <p class="muted">בחרו <strong>קוד הורים</strong>. איתו נכנסים לאזור ההורים כדי להוסיף ילדים ולנהל את המשחק.</p>
+      <div class="field"><label for="p1">קוד הורים (4-6 ספרות)</label>
+        <input class="input pin" id="p1" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" required></div>
+      <div class="field"><label for="p2">שוב, לאימות</label>
+        <input class="input pin" id="p2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" required></div>
+      <div class="error-msg" id="err"></div>
+      <button class="btn block" type="submit">המשך: הוספת ילדים ←</button>
+    </form>
+    <div class="notice info"><span class="ico">🔐</span><span>הכל נשמר רק בדפדפן הזה, במחשב הזה. אין הרשמה, אין מייל ואין שרת.</span></div>
+    <p style="text-align:center"><button class="link" id="restore">יש לי קובץ גיבוי ←</button></p>
+    <input type="file" id="restore-file" accept=".json,application/json" hidden>
+  `, { nav: false });
+
+  $app.querySelector('#setup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p1 = $app.querySelector('#p1').value;
+    const p2 = $app.querySelector('#p2').value;
+    const err = $app.querySelector('#err');
+    if (p1 !== p2) { err.textContent = 'הקודים לא זהים'; return; }
+    try {
+      await store.setParentPin(p1);
+      store.requestPersist();
+      ui.parentUnlocked = true;
+      ui.parentForm = { mode: 'add' };
+      go('#/parent');
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+  });
+  bindRestore();
+}
+
+function bindRestore() {
+  const file = $app.querySelector('#restore-file');
+  $app.querySelector('#restore')?.addEventListener('click', () => file.click());
+  file?.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    try {
+      const n = store.importBackup(await f.text());
+      toast(`הגיבוי שוחזר: ${n} ילדים ✔️`);
+      ui.parentUnlocked = false;
+      go('#/profiles');
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+}
+
+// ================= מי משחק עכשיו? =================
+function pageProfiles() {
+  const list = store.kids();
+  render('', `
+    <div class="landing-hero">
+      <div class="logo-big">💰</div>
+      <h1>מי משחק עכשיו?</h1>
+    </div>
+    ${list.length ? `<div class="profiles">${list.map((k) => {
+      const p = portfolioOf(k, prices);
+      return `<button class="profile" data-kid="${esc(k.id)}">
+        <span class="av">${esc(k.avatar)}</span>
+        <span class="pname">${esc(k.name)}${k.pin ? ' 🔒' : ''}</span>
+        <span class="chg ${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span>
+      </button>`;
+    }).join('')}</div>` : `
+      <div class="card empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p></div>`}
+    <a class="btn ghost block" href="#/parent">🔒 אזור הורים</a>
+  `, { nav: false });
+
+  $app.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.kid;
+    const kid = store.kidById(id);
+    let pin = '';
+    if (store.kidHasPin(id)) {
+      pin = await modal({ emoji: kid.avatar, title: `היי ${esc(kid.name)}! מה הקוד שלך?`, confirm: 'כניסה', cancel: 'ביטול', pin: true });
+      if (pin == null) return;
+    }
+    try {
+      await store.loginKid(id, pin);
+      go('#/');
+    } catch (ex) {
+      toast(ex.message);
+    }
+  }));
+}
+
+// ================= אזור ההורים =================
+async function pageParent() {
+  if (!ui.parentUnlocked) {
+    render('', `
+      <form class="card" id="unlock" style="margin-top:24px">
+        <div class="lesson-hero">🔒</div>
+        <h1 style="text-align:center">אזור ההורים</h1>
+        <p class="muted" style="text-align:center">הקלידו את קוד ההורים</p>
+        <input class="input pin" id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" required autofocus>
+        <div class="error-msg" id="err"></div>
+        <button class="btn block" type="submit">כניסה</button>
+      </form>
+      <a class="btn ghost block" href="#/profiles">→ חזרה</a>
+      <p style="text-align:center"><button class="link" id="forgot">שכחתי את הקוד</button></p>
+    `, { nav: false });
+    $app.querySelector('#unlock').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (await store.checkParentPin($app.querySelector('#pin').value)) {
+        ui.parentUnlocked = true;
+        pageParent();
+      } else {
+        $app.querySelector('#err').textContent = 'הקוד לא נכון';
+      }
+    });
+    $app.querySelector('#forgot').addEventListener('click', async () => {
+      const ok = await modal({
+        emoji: '⚠️', title: 'אין דרך לשחזר את הקוד',
+        text: 'הקוד שמור רק בדפדפן הזה. אפשר למחוק את כל המשחק (כולל כל הילדים וההשקעות) ולהתחיל מחדש. אם יש לכם קובץ גיבוי - תוכלו לשחזר אותו אחר כך.',
+        confirm: 'למחוק הכל', cancel: 'ביטול', confirmClass: 'red',
+      });
+      if (ok && await modal({ emoji: '🗑️', title: 'בטוח? אי אפשר לבטל את זה', confirm: 'כן, למחוק הכל', cancel: 'לא', confirmClass: 'red' })) {
+        store.wipeAll();
+        route();
+      }
+    });
+    return;
+  }
+
+  const list = store.kids();
+  const form = ui.parentForm;
+  const editing = form?.mode === 'edit' ? store.kidById(form.id) : null;
+
+  render('', `
+    <div class="page-head" style="flex-direction:row;align-items:center;justify-content:space-between">
+      <div><h1>🔒 אזור ההורים</h1><p class="muted">מוסיפים ילדים ומנהלים את המשחק</p></div>
+      <button class="btn ghost small" id="lock">סיום ←</button>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>👨‍👩‍👧‍👦 הילדים (${list.length})</h2>${form ? '' : '<button class="btn small" id="add">➕ הוספה</button>'}</div>
+      ${list.length ? `<div class="list">${list.map((k) => {
+        const p = portfolioOf(k, prices);
+        return `<div class="row">
+          ${avatarBubble(k)}
+          <div class="grow">
+            <div class="title">${esc(k.name)}${k.pin ? ' <span title="יש קוד">🔒</span>' : ''}</div>
+            <div class="sub">${fmtMoney(p.total)} · <span class="${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span> · ${p.holdings.length} השקעות · ${k.lessonsDone.length}/${LESSONS.length} שיעורים</div>
+          </div>
+          <div class="row-actions">
+            <button title="עריכה" data-edit="${esc(k.id)}">✏️</button>
+            <button title="להתחיל מחדש" data-reset="${esc(k.id)}">🔄</button>
+            <button title="מחיקה" data-del="${esc(k.id)}">🗑️</button>
+          </div>
+        </div>`;
+      }).join('')}</div>` : '<p class="muted">עוד אין ילדים. לחצו על "הוספה".</p>'}
+    </section>
+
+    ${form ? kidFormHtml(editing) : ''}
+
+    <section class="card">
+      <h2>💾 גיבוי</h2>
+      <p class="muted">הכל שמור רק בדפדפן הזה. אם מנקים את נתוני הדפדפן או עוברים מחשב - הנתונים נמחקים. כדאי להוריד גיבוי מדי פעם.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn small" id="export">📥 הורדת גיבוי</button>
+        <button class="btn ghost small" id="restore">📤 שחזור מגיבוי</button>
+      </div>
+      <input type="file" id="restore-file" accept=".json,application/json" hidden>
+    </section>
+
+    <section class="card">
+      <h2>🔑 קוד הורים</h2>
+      <button class="btn ghost small" id="change-pin" style="align-self:flex-start">שינוי קוד הורים</button>
+    </section>
+
+    <div class="notice warn"><span class="ico">📱</span><span>באייפון/אייפד (Safari): אם לא נכנסים לאתר 7 ימים, הדפדפן עלול למחוק את הנתונים. כדי למנוע את זה - הוסיפו את האתר למסך הבית (שיתוף ← "הוספה למסך הבית"), ושמרו גיבוי.</span></div>
+  `, { nav: false });
+
+  $app.querySelector('#lock').addEventListener('click', () => {
+    ui.parentUnlocked = false;
+    ui.parentForm = null;
+    go(store.activeKid() ? '#/' : '#/profiles');
+  });
+  $app.querySelector('#add')?.addEventListener('click', () => { ui.parentForm = { mode: 'add' }; pageParent(); });
+  $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+    ui.parentForm = { mode: 'edit', id: b.dataset.edit };
+    pageParent();
+  }));
+  $app.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+    const k = store.kidById(b.dataset.reset);
+    if (await modal({ emoji: '🔄', title: `להתחיל מחדש עם ${esc(k.name)}?`, text: `כל ההשקעות והפעולות יימחקו, והקופה תחזור ל-${fmtMoney(k.startingCash)}. השיעורים שנלמדו יישמרו.`, confirm: 'להתחיל מחדש', cancel: 'ביטול', confirmClass: 'red' })) {
+      store.resetKid(k.id);
+      toast(`${k.name} מתחיל/ה מחדש`);
+      pageParent();
+    }
+  }));
+  $app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    const k = store.kidById(b.dataset.del);
+    if (await modal({ emoji: '🗑️', title: `למחוק את ${esc(k.name)}?`, text: 'כל ההשקעות, הפעולות והתגים יימחקו. אי אפשר לבטל.', confirm: 'למחוק', cancel: 'ביטול', confirmClass: 'red' })) {
+      store.removeKid(k.id);
+      toast('נמחק');
+      pageParent();
+    }
+  }));
+  $app.querySelector('#export').addEventListener('click', () => {
+    const blob = new Blob([store.exportBackup()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `mashkiyon-backup-${dayKey(new Date())}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('הגיבוי ירד למחשב ✔️');
+  });
+  $app.querySelector('#restore').addEventListener('click', async () => {
+    if (await modal({ emoji: '📤', title: 'לשחזר מגיבוי?', text: 'כל מה שיש עכשיו בדפדפן יוחלף במה שבקובץ הגיבוי.', confirm: 'בחירת קובץ', cancel: 'ביטול' })) {
+      $app.querySelector('#restore-file').click();
+    }
+  });
+  bindRestore();
+  $app.querySelector('#change-pin').addEventListener('click', async () => {
+    const p1 = await modal({ emoji: '🔑', title: 'קוד הורים חדש', text: '4 עד 6 ספרות', confirm: 'המשך', cancel: 'ביטול', pin: true });
+    if (p1 == null) return;
+    const p2 = await modal({ emoji: '🔑', title: 'שוב, לאימות', confirm: 'שמירה', cancel: 'ביטול', pin: true });
+    if (p2 == null) return;
+    if (p1 !== p2) return toast('הקודים לא זהים');
+    try {
+      await store.setParentPin(p1);
+      toast('קוד ההורים עודכן ✔️');
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+  if (form) bindKidForm(editing);
+}
+
+function kidFormHtml(kid) {
+  const avatar = kid?.avatar || store.AVATARS.find((a) => !store.kids().some((k) => k.avatar === a)) || store.AVATARS[0];
+  return `
+    <form class="card" id="kid-form">
+      <h2>${kid ? `✏️ עריכה: ${esc(kid.name)}` : '➕ ילד/ה חדש/ה'}</h2>
+      <div class="field"><label>דמות</label>
+        <div class="avatars">${store.AVATARS.map((a) => `<button type="button" data-av="${a}" class="${a === avatar ? 'active' : ''}">${a}</button>`).join('')}</div>
+        <input type="hidden" id="avatar" value="${avatar}"></div>
+      <div class="field"><label for="name">שם או כינוי</label>
+        <input class="input" id="name" maxlength="16" value="${esc(kid?.name || '')}" placeholder="למשל: נועה" required></div>
+      ${kid ? '' : `
+      <div class="field"><label>סכום התחלתי</label>
+        <div class="quick" id="cash-options">${store.STARTING_OPTIONS.map((v) => `<button type="button" data-cash="${v}" class="${v === store.DEFAULT_STARTING_CASH ? 'selected' : ''}">${num(nf(0, 0).format(v) + ' ₪')}</button>`).join('')}</div>
+        <input type="hidden" id="cash" value="${store.DEFAULT_STARTING_CASH}"></div>`}
+      <div class="field"><label for="kpin">קוד אישי לילד/ה <span class="muted">(לא חובה)</span></label>
+        <input class="input pin" id="kpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" autocomplete="new-password">
+        <span class="hint">${kid?.pin ? 'יש כבר קוד. השאירו ריק כדי לא לשנות אותו.' : 'כדי שאחים לא ייכנסו אחד לחשבון של השני.'}</span>
+        ${kid?.pin ? '<label class="check"><input type="checkbox" id="nopin"> להסיר את הקוד</label>' : ''}</div>
+      <div class="error-msg" id="kerr"></div>
+      <div style="display:flex;gap:10px">
+        <button class="btn" type="submit" style="flex:1">${kid ? 'שמירה' : 'הוספה'}</button>
+        <button class="btn ghost" type="button" id="cancel-form">ביטול</button>
+      </div>
+    </form>`;
+}
+
+function bindKidForm(kid) {
+  const f = $app.querySelector('#kid-form');
+  f.querySelectorAll('[data-av]').forEach((b) => b.addEventListener('click', () => {
+    f.querySelector('#avatar').value = b.dataset.av;
+    f.querySelectorAll('[data-av]').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  f.querySelectorAll('[data-cash]').forEach((b) => b.addEventListener('click', () => {
+    f.querySelector('#cash').value = b.dataset.cash;
+    f.querySelectorAll('[data-cash]').forEach((x) => x.classList.toggle('selected', x === b));
+  }));
+  f.querySelector('#cancel-form').addEventListener('click', () => { ui.parentForm = null; pageParent(); });
+  f.querySelector('#name').focus();
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = {
+      name: f.querySelector('#name').value,
+      avatar: f.querySelector('#avatar').value,
+      pin: f.querySelector('#kpin').value,
+    };
+    try {
+      if (kid) {
+        await store.updateKid(kid.id, { ...data, removePin: f.querySelector('#nopin')?.checked });
+        toast('נשמר ✔️');
+      } else {
+        await store.addKid({ ...data, startingCash: f.querySelector('#cash').value });
+        toast(`${data.name.trim()} נוסף/ה למשחק! 🎉`);
+      }
+      ui.parentForm = null;
+      pageParent();
+    } catch (ex) {
+      f.querySelector('#kerr').textContent = ex.message;
+    }
+  });
+}
+
+// ================= הבית שלי =================
+const TIPS = [
+  'לא שמים את כל הביצים בסל אחד - כדאי לפזר את הכסף בין כמה חברות.',
+  'מחירים עולים ויורדים כל יום. משקיעים טובים לא נבהלים מכל ירידה.',
+  'לפני שקונים מניה, שאלו את עצמכם: האם אני מבין מה החברה הזאת עושה?',
+  'קריפטו יכול לקפוץ מאוד למעלה - וגם ליפול מאוד למטה. זהירות!',
+  'רווח "על הנייר" הופך לאמיתי רק כשמוכרים.',
+  'סבלנות היא כוח-על של משקיעים. לפעמים הכי טוב זה פשוט לחכות.',
+  'מוצר שכולם אוהבים לא תמיד אומר שהמניה תעלה - המחיר כבר "יודע" שהוא פופולרי.',
+  'כדאי להשאיר קצת מזומן בצד - ככה אפשר לקנות כשיש הזדמנות.',
+  'ריבית דריבית: גם הרווחים מתחילים להרוויח. ככל שמתחילים מוקדם יותר - יותר טוב!',
+  'אל תקנו משהו רק כי חבר אמר שזה "בטוח יעלה". אין דבר כזה בטוח.',
+  'חברות ישראליות נסחרות בבורסה של תל אביב, ומחירן נקבע בשקלים.',
+  'מחירי מניות אמריקאיות מושפעים גם משער הדולר - כשהדולר מתחזק, הן שוות יותר שקלים.',
+];
+
+function moodFor(p, hasHoldings) {
+  if (!hasHoldings && Math.abs(p.profitPct) < 0.01) return '👋 הכסף מחכה לכם! היכנסו לשוק ובחרו את ההשקעה הראשונה.';
+  if (Math.abs(p.profitPct) < 0.005) return '⚖️ התיק בדיוק באפס. עכשיו מחכים לעדכון המחירים הבא - מה יקרה?';
+  if (p.profitPct > 5) return '🚀 וואו! התיק טס למעלה!';
+  if (p.profitPct > 0) return '🎉 יפה מאוד - אתם ברווח!';
+  if (p.profitPct > -5) return '😌 ירידה קטנה - זה חלק מהמשחק. סבלנות!';
+  return '🐢 ירידות קורות גם למשקיעים הכי טובים. מה אפשר ללמוד מזה?';
+}
+
+function rankings() {
+  return store.kids()
+    .map((k) => ({ kid: k, p: portfolioOf(k, prices) }))
+    .sort((a, b) => b.p.profitPct - a.p.profitPct || b.p.total - a.p.total);
+}
+
+async function pageHome() {
+  const kid = store.activeKid();
+  const p = portfolioOf(kid, prices);
+  const badges = computeBadges(kid, p);
+  const ranks = rankings();
+  const myRank = ranks.findIndex((r) => r.kid.id === kid.id) + 1;
+  const tip = TIPS[Math.floor(Date.now() / 864e5) % TIPS.length];
+  const earned = badges.filter((b) => b.earned).length;
+  const points = valueHistory(kid, prices);
+  const recent = [...kid.transactions].reverse().slice(0, 8);
+
+  render('home', `
+    <section class="hero">
+      <div class="label">${esc(kid.avatar)} השווי של התיק של ${esc(kid.name)}</div>
+      <div class="big">${fmtMoney(p.total)}</div>
+      <div class="pill">${arrow(p.profit)} ${fmtMoney(p.profit, { sign: true })} (${fmtPct(p.profitPct)}) מאז שהתחלתם</div>
+      <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
+    </section>
+
+    <div class="stats">
+      <div class="stat"><div class="ico">💵</div><div class="v">${fmtMoney(p.cash)}</div><div class="l">מזומן</div></div>
+      <div class="stat"><div class="ico">📊</div><div class="v">${fmtMoney(p.investedValue)}</div><div class="l">מושקע</div></div>
+      <a class="stat" href="#/leaders"><div class="ico">🏆</div><div class="v">${num('#' + myRank)}</div><div class="l">מתוך ${ranks.length}</div></a>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>📈 איך התיק שלי התקדם</h2></div>
+      ${lineChart(points, { height: 200 })}
+      ${Date.now() - kid.createdAt < 3 * 864e5 ? '<p class="muted" style="font-size:14px">הגרף יגדל מיום ליום. תחזרו לבדוק!</p>' : ''}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>🎒 מה יש לי</h2><a class="link" href="#/market">+ לקנות עוד</a></div>
+      ${p.holdings.length ? `<div class="list">${p.holdings.map((h) => {
+        const a = ASSET_MAP[h.symbol];
+        return `<a class="row" href="#/asset/${encodeURIComponent(h.symbol)}">
+          ${bubble(a)}
+          <div class="grow"><div class="title">${esc(a.name)}</div><div class="sub">${num(fmtQty(h.quantity))} ${unitWord(a)} · עלות: ${fmtMoney(h.cost)}</div></div>
+          <div class="end"><div class="title">${fmtMoney(h.value)}</div><span class="chg ${dir(h.profit)}">${fmtMoney(h.profit, { sign: true })}</span></div>
+        </a>`;
+      }).join('')}</div>` : `
+        <div class="empty"><div class="big-emoji">🛍️</div><p>עוד לא קניתם כלום.<br>בואו לבחור את ההשקעה הראשונה שלכם!</p><a class="btn" href="#/market">לשוק</a></div>`}
+      ${p.realizedProfit ? `<p class="muted" style="font-size:14px">💰 רווח/הפסד ממכירות: <strong class="${dir(p.realizedProfit)}">${fmtMoney(p.realizedProfit, { sign: true })}</strong></p>` : ''}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>🏅 התגים שלי</h2><span class="muted">${earned}/${badges.length}</span></div>
+      <div class="badges">${badges.map((b) => `
+        <div class="badge ${b.earned ? 'earned' : 'locked'}" title="${esc(b.desc)}">
+          <div class="e">${b.emoji}</div><div class="n">${esc(b.name)}</div><div class="d">${esc(b.desc)}</div>
+        </div>`).join('')}</div>
+    </section>
+
+    <section class="card tip-card">
+      <h2>💡 הטיפ של היום</h2>
+      <p>${tip}</p>
+      <a class="link" href="#/learn">עוד שיעורים קצרים ←</a>
+    </section>
+
+    ${recent.length ? `
+    <section class="card">
+      <h2>🧾 מה עשיתי לאחרונה</h2>
+      <div class="list">${recent.map((t) => {
+        const a = ASSET_MAP[t.symbol];
+        if (!a) return '';
+        return `<div class="row">
+          <div class="bubble" style="background:${t.side === 'buy' ? 'var(--green-soft)' : 'var(--red-soft)'}">${t.side === 'buy' ? '🛒' : '💸'}</div>
+          <div class="grow"><div class="title">${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${esc(a.name)}</div><div class="sub">${num(fmtQty(t.quantity))} ${unitWord(a)} · ${fmtWhen(t.ts)}</div></div>
+          <div class="end"><div class="title">${fmtMoney(t.total)}</div>${t.profit != null ? `<span class="chg ${dir(t.profit)}">${fmtMoney(t.profit, { sign: true })}</span>` : ''}</div>
+        </div>`;
+      }).join('')}</div>
+    </section>` : ''}
+
+    ${updateNote()}
+  `);
+
+  if (!kid.welcomed) {
+    store.markWelcomed(kid.id);
+    confetti();
+    const toMarket = await modal({
+      emoji: '🎁',
+      title: `ברוכים הבאים, ${esc(kid.name)}!`,
+      text: `קיבלתם ${fmtMoney(kid.startingCash)} וירטואליים להשקעה. היכנסו לשוק, בחרו חברות שאתם אוהבים, ותראו איך הכסף שלכם גדל (או קטן 😅).`,
+      confirm: 'יאללה לשוק! 🛍️',
+    });
+    if (toMarket) go('#/market');
+  }
+}
+
+// ================= השוק =================
+function pageMarket() {
+  const kid = store.activeKid();
+  const owned = new Set(Object.keys(kid.holdings));
+  const f = ui.marketFilter;
+  const items = ASSETS.map(marketItem);
+
+  render('market', `
+    <div class="page-head"><h1>🛍️ השוק</h1><p class="muted">בחרו חברה או מטבע כדי לראות את המחיר ולקנות. אפשר לקנות גם חלק ממניה!</p></div>
+    <div class="search"><input class="input" id="q" placeholder="חיפוש חברה או מוצר: במבה, מיינקראפט, ברבי..." value="${esc(f.q)}"></div>
+    <div class="chips">
+      <button class="chip ${f.cat === 'all' ? 'active' : ''}" data-cat="all">✨ הכל</button>
+      ${Object.entries(CATEGORIES).map(([k, c]) => `<button class="chip ${f.cat === k ? 'active' : ''}" data-cat="${k}">${c.emoji} ${c.name}</button>`).join('')}
+    </div>
+    <div class="grid" id="grid"></div>
+    ${updateNote()}
+  `);
+
+  const drawGrid = () => {
+    const q = f.q.trim().toLowerCase();
+    // החיפוש מוצא חברה גם לפי מוצר: "במבה" -> נסטלה, "מיינקראפט" -> מיקרוסופט
+    const list = items.filter((a) => (f.cat === 'all' || a.category === f.cat)
+      && (!q || [a.name, a.symbol, a.tagline, a.about, ...a.products].some((t) => t.toLowerCase().includes(q))));
+    $app.querySelector('#grid').innerHTML = list.length ? list.map((a) => {
+      const matched = q ? a.products.filter((p) => p.toLowerCase().includes(q)) : [];
+      const shown = [...matched, ...a.products.filter((p) => !matched.includes(p))].slice(0, 4);
+      return `
+      <a class="asset-card" href="#/asset/${encodeURIComponent(a.symbol)}">
+        ${owned.has(a.symbol) ? '<span class="owned-tag">✓ יש לי</span>' : ''}
+        <div class="top">
+          ${bubble(a)}
+          <div class="grow"><div class="name">${esc(a.name)}</div><div class="cat">${CATEGORIES[a.category].name}</div></div>
+          <div class="price-col"><div class="price">${fmtPrice(a.price)}</div>${chg(a.changePct)}</div>
+        </div>
+        <p class="tagline">${esc(a.tagline)}</p>
+        <div class="products-label">${a.category === 'crypto' ? 'למה משתמשים בו:' : 'מוצרים שאתם מכירים:'}</div>
+        <div class="product-chips">${shown.map((p) => `<span class="product-chip ${matched.includes(p) ? 'hit' : ''}">${esc(p)}</span>`).join('')}${a.products.length > shown.length ? `<span class="product-chip more">${num(`+${a.products.length - shown.length}`)}</span>` : ''}</div>
+        ${sparkline(a.spark)}
+      </a>`;
+    }).join('') : '<div class="empty muted" style="grid-column:1/-1">לא מצאנו כלום 🤷 נסו מילה אחרת</div>';
+  };
+  drawGrid();
+
+  $app.querySelector('#q').addEventListener('input', (e) => { f.q = e.target.value; drawGrid(); });
+  $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
+    f.cat = b.dataset.cat;
+    $app.querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('active', x === b));
+    drawGrid();
+  }));
+}
+
+// ================= דף מניה / מטבע =================
+const RANGES = [[7, 'שבוע', 'בשבוע האחרון'], [30, 'חודש', 'בחודש האחרון'], [90, '3 חודשים', 'ב-3 החודשים האחרונים'], [180, 'חצי שנה', 'בחצי השנה האחרונה']];
+
+function pageAsset(symbol) {
+  const base = ASSET_MAP[symbol];
+  if (!base) { location.hash = '#/market'; return; }
+  const a = marketItem(base);
+  const kid = store.activeKid();
+  const p = portfolioOf(kid, prices);
+  const h = p.holdings.find((x) => x.symbol === symbol) || null;
+  const unit = unitWord(a);
+  let range = Number(prefs.get('range')) || 30;
+  let side = 'buy';
+
+  render('market', `
+    <a class="back" href="#/market">→ חזרה לשוק</a>
+    <div class="asset-head">
+      ${bubble(a)}
+      <div><h1>${esc(a.name)}</h1><span class="tag">${CATEGORIES[a.category].emoji} ${CATEGORIES[a.category].name}</span></div>
+    </div>
+    <div>
+      <div class="price-big">${fmtPrice(a.price)}</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ל${a.category === 'crypto' ? 'מטבע' : 'מניה'} אחת${a.currency === 'USD' ? ` (${num('$' + nf(2, a.native < 1 ? 4 : 2).format(a.native))})` : ''}</span>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="range-tabs">${RANGES.map(([d, l]) => `<button data-range="${d}">${l}</button>`).join('')}</div>
+      <div id="chart-area"></div>
+      <p class="range-summary" id="range-summary"></p>
+    </section>
+
+    <section class="card">
+      <h2>${a.category === 'crypto' ? '🪙 על המטבע' : '🏢 על החברה'}</h2>
+      <p class="tagline-big">${esc(a.tagline)}</p>
+      <p>${esc(a.about)}</p>
+    </section>
+
+    <section class="card">
+      <h2>${a.category === 'crypto' ? '🧩 למה משתמשים בו' : '🛍️ המוצרים שאתם מכירים'}</h2>
+      <div class="product-chips big">${a.products.map((x) => `<span class="product-chip">${esc(x)}</span>`).join('')}</div>
+      <div class="notice hook"><span class="ico">💡</span><span><strong>הידעתם?</strong> ${esc(a.hook)}</span></div>
+      ${a.category === 'crypto' ? '<div class="notice warn"><span class="ico">⚠️</span><span>קריפטו הוא השקעה מאוד תנודתית - המחיר יכול לעלות או לרדת הרבה ביום אחד.</span></div>' : ''}
+      ${a.category === 'israel' ? '<div class="notice info"><span class="ico">🇮🇱</span><span>החברה נסחרת בבורסה של תל אביב, והמחיר שלה בשקלים.</span></div>' : ''}
+      ${a.currency === 'USD' && a.category !== 'crypto' ? '<div class="notice info"><span class="ico">💵</span><span>המניה נסחרת בארה"ב בדולרים. אנחנו מציגים את המחיר בשקלים לפי שער הדולר.</span></div>' : ''}
+    </section>
+
+    ${h ? `
+    <section class="card">
+      <h2>🎒 מה יש לי</h2>
+      <div class="holding-box">
+        <div><div class="v">${num(fmtQty(h.quantity))}</div><div class="l">${unit}</div></div>
+        <div><div class="v">${fmtMoney(h.value)}</div><div class="l">שווי עכשיו</div></div>
+        <div><div class="v ${dir(h.profit)}">${fmtMoney(h.profit, { sign: true })}</div><div class="l">${h.profit >= 0 ? 'רווח' : 'הפסד'} (${fmtPct(h.profitPct)})</div></div>
+      </div>
+    </section>` : ''}
+
+    <section class="card" id="trade">
+      <h2>${h ? '🔁 לקנות או למכור' : '🛒 לקנות'}</h2>
+      ${h ? '<div class="tabs buy-sell"><button data-side="buy" class="active">🛒 קנייה</button><button data-side="sell">💸 מכירה</button></div>' : ''}
+      <div class="amount-wrap"><input class="input" id="amount" type="number" inputmode="decimal" min="1" step="any" placeholder="0" dir="ltr"><span class="cur">₪</span></div>
+      <div class="quick" id="quick"></div>
+      <div class="preview" id="preview"></div>
+      <button class="btn green block" id="go" disabled>קנייה</button>
+      <p class="muted" style="font-size:14px;text-align:center" id="avail"></p>
+    </section>
+
+    ${updateNote()}
+  `);
+
+  const drawChart = () => {
+    prefs.set('range', range);
+    const from = Date.now() - range * 864e5;
+    const pts = a.history.filter(([t]) => t >= from).map(([ts, value]) => ({ ts, value }));
+    const area = $app.querySelector('#chart-area');
+    area.innerHTML = lineChart(pts, { height: 240 });
+    attachCharts(area);
+    $app.querySelectorAll('[data-range]').forEach((b) => b.classList.toggle('active', Number(b.dataset.range) === range));
+    const sum = $app.querySelector('#range-summary');
+    if (pts.length >= 2) {
+      const ch = ((pts.at(-1).value - pts[0].value) / pts[0].value) * 100;
+      const [, label, period] = RANGES.find(([d]) => d === range);
+      const who = ch > 0.004 ? ` - מי שקנה לפני ${label} מרוויח 😊` : ch < -0.004 ? ` - מי שקנה לפני ${label} כרגע בהפסד` : '';
+      sum.innerHTML = `${period}: <strong class="${dir(ch)}">${arrow(ch)} ${fmtPct(ch)}</strong>${who}`;
+    } else sum.textContent = '';
+  };
+  $app.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { range = Number(b.dataset.range); drawChart(); }));
+  drawChart();
+
+  const input = $app.querySelector('#amount');
+  const go = $app.querySelector('#go');
+  const preview = $app.querySelector('#preview');
+  const maxFor = () => (side === 'buy' ? kid.cash : h ? h.value : 0);
+
+  const updatePreview = () => {
+    const v = Number(input.value);
+    const max = maxFor();
+    go.textContent = side === 'buy' ? 'קנייה' : 'מכירה';
+    if (!a.price) { preview.textContent = 'עוד אין מחיר - נסו מאוחר יותר'; go.disabled = true; return; }
+    if (!v || v <= 0) { preview.textContent = side === 'buy' ? 'כמה שקלים להשקיע?' : 'בכמה שקלים למכור?'; go.disabled = true; return; }
+    if (v > max + 0.01) {
+      preview.innerHTML = side === 'buy' ? '🙈 אין מספיק מזומן' : `🙈 יש לכם רק ${fmtMoney(max)}`;
+      go.disabled = true;
+      return;
+    }
+    if (v < 1) { preview.textContent = 'הסכום המינימלי הוא 1 ₪'; go.disabled = true; return; }
+    preview.innerHTML = `${side === 'buy' ? 'תקבלו' : 'תמכרו'} בערך <strong>${num(fmtQty(v / a.price))}</strong> ${unit}`;
+    go.disabled = false;
+    go.innerHTML = `${side === 'buy' ? '🛒 לקנות' : '💸 למכור'} ב־${fmtMoney(v)}`;
+  };
+
+  const drawTrade = () => {
+    $app.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === side));
+    const max = maxFor();
+    const quick = [100, 500, 1000].filter((v) => v < max);
+    $app.querySelector('#quick').innerHTML = quick.map((v) => `<button type="button" data-q="${v}">${num(nf(0, 0).format(v) + ' ₪')}</button>`).join('')
+      + (max >= 1 ? `<button type="button" data-q="half">חצי</button><button type="button" data-q="all">${side === 'buy' ? 'כל המזומן' : 'הכל'}</button>` : '');
+    $app.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.q;
+      input.value = v === 'all' ? Math.floor(max * 100) / 100 : v === 'half' ? Math.floor(max * 50) / 100 : v;
+      input.dataset.all = v === 'all' ? '1' : '';
+      updatePreview();
+    }));
+    go.className = `btn block ${side === 'buy' ? 'green' : 'red'}`;
+    $app.querySelector('#avail').innerHTML = side === 'buy' ? `יש לכם ${fmtMoney(kid.cash)} מזומן` : `יש לכם ${num(fmtQty(h.quantity))} ${unit} ששוות ${fmtMoney(h.value)}`;
+    updatePreview();
+  };
+  input.addEventListener('input', () => { input.dataset.all = ''; updatePreview(); });
+  $app.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { side = b.dataset.side; input.value = ''; drawTrade(); }));
+
+  go.addEventListener('click', async () => {
+    const amount = Number(input.value);
+    const all = input.dataset.all === '1';
+    const qty = amount / a.price;
+    const ok = await modal({
+      emoji: side === 'buy' ? '🛒' : '💸',
+      title: side === 'buy' ? `לקנות ${esc(a.name)}?` : `למכור ${esc(a.name)}?`,
+      text: side === 'buy'
+        ? `תשלמו ${fmtMoney(amount)} ותקבלו בערך ${num(fmtQty(qty))} ${unit}.`
+        : `תמכרו בערך ${num(fmtQty(all ? h.quantity : qty))} ${unit} ותקבלו ${fmtMoney(amount)} מזומן.`,
+      confirm: side === 'buy' ? 'כן, לקנות!' : 'כן, למכור',
+      cancel: 'רגע, לא',
+      confirmClass: side === 'buy' ? 'green' : 'red',
+    });
+    if (!ok) return;
+    const before = computeBadges(kid, p).filter((b) => b.earned).map((b) => b.id);
+    try {
+      const r = store.trade(kid.id, { symbol, side, amount, all }, prices);
+      if (side === 'buy') {
+        confetti([a.emoji, '🎉', '⭐']);
+        toast(`קניתם ${fmtQty(r.quantity)} ${unit} של ${a.name}! 🎉`);
+      } else {
+        if (r.profit > 0) confetti(['💰', '🎉', '🤑']);
+        toast(r.profit > 0 ? `מכרתם ברווח של ${nf(2, 2).format(r.profit)} ₪! 🤑` : r.profit < 0 ? `מכרתם בהפסד של ${nf(2, 2).format(-r.profit)} ₪. לומדים ומשתפרים 💪` : 'המכירה בוצעה ✔️');
+      }
+      const after = computeBadges(store.activeKid(), portfolioOf(store.activeKid(), prices));
+      for (const b of after.filter((x) => x.earned && !before.includes(x.id))) {
+        await modal({ emoji: b.emoji, title: `תג חדש: ${esc(b.name)}!`, text: esc(b.desc), confirm: 'איזה כיף! 🎉' });
+      }
+      pageAsset(symbol);
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+
+  drawTrade();
+}
+
+// ================= טבלת המובילים =================
+function pageLeaders() {
+  const me = store.activeKid();
+  const rows = rankings().map((r, i) => ({ rank: i + 1, ...r, me: r.kid.id === me.id }));
+  const [first, second, third] = rows;
+  const place = (r, cls, medal) => (r ? `
+    <div class="place ${cls}">
+      <div class="av">${esc(r.kid.avatar)}</div>
+      <div class="pname">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div>
+      <span class="chg ${dir(r.p.profitPct)}" style="font-size:16px">${fmtPct(r.p.profitPct)}</span>
+      <div class="muted" style="font-size:13px">${fmtMoney(r.p.total)}</div>
+      <div class="block">${medal}</div>
+    </div>` : '<div></div>');
+  const row = (r) => `
+    <div class="row ${r.me ? 'me' : ''}">
+      <div class="rank">${r.rank}</div>
+      ${avatarBubble(r.kid)}
+      <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
+      <div class="end"><span class="chg ${dir(r.p.profitPct)}">${fmtPct(r.p.profitPct)}</span></div>
+    </div>`;
+
+  render('leaders', `
+    <div class="page-head"><h1>🏆 טבלת המובילים</h1><p class="muted">מי הרוויח הכי הרבה באחוזים? ככה זה הוגן גם כשהתחלתם עם סכומים שונים.</p></div>
+    <section class="card">
+      <div class="podium">${place(second, 'second', '2')}${place(first, 'first', '👑')}${place(third, 'third', '3')}</div>
+    </section>
+    ${rows.length > 3 ? `<section class="card"><div class="list">${rows.slice(3).map(row).join('')}</div></section>` : ''}
+    ${rows.length < 2 ? '<div class="notice info"><span class="ico">👫</span><span>כדי להתחרות צריך עוד שחקנים. הורה יכול להוסיף ילדים באזור ההורים.</span></div>' : ''}
+    <div class="notice info"><span class="ico">💡</span><span>הטבלה מתעדכנת עם כל עדכון מחירים. בעולם האמיתי מה שחשוב זה איך מתנהלים לאורך זמן, לא ביום אחד.</span></div>
+    ${updateNote()}
+  `);
+}
+
+// ================= לומדים =================
+function pageLearn() {
+  const done = new Set(store.activeKid().lessonsDone);
+  render('learn', `
+    <div class="page-head"><h1>📚 לומדים להשקיע</h1><p class="muted">שיעורים קצרים עם חידון בסוף. עונים נכון ומקבלים ✅</p></div>
+    <section class="card">
+      <div class="card-head"><strong>ההתקדמות שלי</strong><span class="muted">${num(`${done.size}/${LESSONS.length}`)}</span></div>
+      <div class="progress"><div style="width:${(done.size / LESSONS.length) * 100}%"></div></div>
+    </section>
+    ${LESSONS.map((l, i) => `
+      <a class="lesson-card ${done.has(l.id) ? 'done' : ''}" href="#/lesson/${l.id}">
+        <div class="e">${l.emoji}</div>
+        <div class="grow" style="flex:1"><div class="muted" style="font-size:13px">שיעור ${i + 1}</div><h2>${esc(l.title)}</h2></div>
+        <div style="font-size:24px">${done.has(l.id) ? '✅' : '←'}</div>
+      </a>`).join('')}
+  `);
+}
+
+function pageLesson(id) {
+  const idx = LESSONS.findIndex((l) => l.id === id);
+  const l = LESSONS[idx];
+  if (!l) { location.hash = '#/learn'; return; }
+  const next = LESSONS[idx + 1];
+  const kid = store.activeKid();
+  const wasDone = kid.lessonsDone.includes(id);
+
+  render('learn', `
+    <a class="back" href="#/learn">→ לכל השיעורים</a>
+    <section class="card lesson-body">
+      <div class="lesson-hero">${l.emoji}</div>
+      <h1 style="text-align:center">${esc(l.title)}</h1>
+      <div>${l.body.map((p) => `<p>${esc(p)}</p>`).join('')}</div>
+    </section>
+    <section class="card">
+      <h2>🤔 חידון: ${esc(l.quiz.question)}</h2>
+      <div class="quiz-options">${l.quiz.options.map((o, i) => `<button data-a="${i}">${esc(o)}</button>`).join('')}</div>
+      <div id="quiz-result" class="preview"></div>
+      ${wasDone ? '<p class="muted" style="text-align:center">✅ כבר פתרתם את החידון הזה</p>' : ''}
+    </section>
+    <div style="display:flex;gap:10px">
+      ${next ? `<a class="btn ghost" style="flex:1" href="#/lesson/${next.id}">לשיעור הבא ←</a>` : '<a class="btn ghost" style="flex:1" href="#/market">לשוק 🛍️</a>'}
+    </div>
+  `);
+
+  let solved = false;
+  $app.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', async () => {
+    if (solved) return;
+    const before = computeBadges(kid, portfolioOf(kid, prices)).filter((x) => x.earned).map((x) => x.id);
+    const out = $app.querySelector('#quiz-result');
+    if (store.answerLesson(kid.id, id, Number(b.dataset.a))) {
+      solved = true;
+      b.classList.add('correct');
+      out.innerHTML = '<strong class="up" style="font-size:18px">🎉 נכון מאוד! כל הכבוד!</strong>';
+      confetti(['✅', '🎉', '🧠', '⭐']);
+      const after = computeBadges(kid, portfolioOf(kid, prices));
+      for (const nb of after.filter((x) => x.earned && !before.includes(x.id))) {
+        await modal({ emoji: nb.emoji, title: `תג חדש: ${esc(nb.name)}!`, text: esc(nb.desc), confirm: 'איזה כיף! 🎉' });
+      }
+    } else {
+      b.classList.remove('wrong');
+      void b.offsetWidth;
+      b.classList.add('wrong');
+      out.innerHTML = '<span class="down">לא בדיוק... קראו שוב ונסו תשובה אחרת 💪</span>';
+    }
+  }));
+}
+
+// ================= ניתוב =================
+// מעבר לעמוד: אם הכתובת משתנה - hashchange יצייר; אם לא - מציירים בעצמנו (ולא פעמיים)
+function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+async function route() {
+  const [page, param] = location.hash.replace(/^#\/?/, '').split('/');
+  window.scrollTo(0, 0);
+  document.getElementById('modal-root').innerHTML = '';
+  if (page !== 'parent') { ui.parentUnlocked = false; ui.parentForm = null; }
+  try {
+    if (!store.storageOk) throw new Error('הדפדפן חוסם שמירת נתונים (אולי זה מצב גלישה בסתר). נסו בחלון רגיל.');
+    await loadPrices();
+    if (!store.hasParent()) return pageSetup();
+    if (page === 'parent') return await pageParent();
+    if (page === 'profiles' || !store.activeKid()) return pageProfiles();
+    switch (page) {
+      case 'market': return pageMarket();
+      case 'asset': return pageAsset(decodeURIComponent(param || ''));
+      case 'leaders': return pageLeaders();
+      case 'learn': return pageLearn();
+      case 'lesson': return pageLesson(param);
+      default: return await pageHome();
+    }
+  } catch (err) {
+    console.error(err);
+    $app.innerHTML = `<main><div class="card empty"><div class="big-emoji">😵</div><h2>אופס!</h2><p>${esc(err.message)}</p><button class="btn" onclick="location.reload()">לנסות שוב</button></div></main>`;
+  }
+}
+
+window.addEventListener('hashchange', route);
+route();

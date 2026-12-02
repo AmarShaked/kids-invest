@@ -1,19 +1,15 @@
 {
   "name": "kids-invest",
-  "version": "1.0.0",
-  "description": "משקיעון - אפליקציית השקעות וירטואלית לילדים בעברית",
+  "version": "2.0.0",
+  "description": "משקיעון - אפליקציית השקעות וירטואלית לילדים בעברית (אתר סטטי ל-GitHub Pages)",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server/index.js",
-    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
-    "update-prices": "node --disable-warning=ExperimentalWarning scripts/update-prices.js",
+    "start": "node scripts/serve.js",
+    "update-prices": "node scripts/update-prices.js",
     "fetch-logos": "node scripts/fetch-logos.js"
-  },
-  "dependencies": {
-    "express": "^4.21.2"
   }
 }
