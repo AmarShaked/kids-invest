@@ -187,6 +187,11 @@ main { max-width: 760px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + 3
 .product-chips.big .product-chip { font-size: 16px; padding: 8px 14px; border-radius: 14px; background: var(--primary-soft); }
 .tagline-big { font-weight: 700; font-size: 17px; }
 .notice.hook { background: var(--green-soft); }
+.notice.allowance { background: var(--yellow-soft); }
+.hero .hero-sub { font-size: 14px; opacity: .9; }
+.amount-wrap.small .input { font-size: 20px; padding: 10px 16px; padding-inline-end: 80px; }
+.amount-wrap.small .cur { font-size: 16px; }
+[hidden] { display: none !important; }
 .market-section { display: flex; flex-direction: column; gap: 12px; margin-bottom: 22px; }
 .section-title { font-size: 21px; font-weight: 800; padding: 0 2px; }
 .explainer { margin-bottom: 12px; }

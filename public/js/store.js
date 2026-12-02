@@ -94,9 +94,69 @@ function cleanName(name, exceptId) {
 
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`);
 
-export async function addKid({ name, avatar, pin, startingCash }) {
+// ---------- דמי כיס יומיים ----------
+// כל ילד יכול לקבל סכום קבוע בכל יום (לפי תאריך בישראל). גם בימים שלא נכנסים לאפליקציה
+// הכסף מצטבר, ונכנס לקופה בפעם הבאה שפותחים אותה.
+const TZ = 'Asia/Jerusalem';
+const MAX_ALLOWANCE = 1000;
+const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(t); // YYYY-MM-DD
+const keyToUtc = (k) => {
+  const [y, m, d] = k.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+};
+const addDays = (k, n) => new Date(keyToUtc(k) + n * 864e5).toISOString().slice(0, 10);
+
+function cleanAllowance(v) {
+  const n = round2(Number(v) || 0);
+  if (n < 0 || n > MAX_ALLOWANCE) throw new Error(`דמי הכיס צריכים להיות בין 0 ל-${MAX_ALLOWANCE} ₪ ליום`);
+  return n;
+}
+
+// מתחילים לשלם מהיום: "שולם עד אתמול"
+function startAllowance(kid, amount) {
+  if (amount > 0 && !(kid.allowance > 0)) kid.allowanceLastPaid = addDays(dayKey(), -1);
+  kid.allowance = amount;
+}
+
+// מוסיף לכל ילד את דמי הכיס של הימים שעברו. מחזיר את הילדים שקיבלו כסף
+export function applyAllowances() {
+  const today = dayKey();
+  const now = Date.now();
+  const paid = [];
+  for (const kid of state.kids) {
+    if (!(kid.allowance > 0) || !kid.allowanceLastPaid) continue;
+    const days = Math.min(366, Math.round((keyToUtc(today) - keyToUtc(kid.allowanceLastPaid)) / 864e5));
+    if (days <= 0) continue;
+    for (let d = days - 1; d >= 0; d--) {
+      // כל יום נרשם בנפרד (בצהרי אותו יום), כדי שהגרף יראה את הכסף נכנס יום אחרי יום
+      const ts = Math.min(now, keyToUtc(addDays(today, -d)) + 10 * 3600e3);
+      kid.transactions.push({ symbol: null, side: 'deposit', quantity: 0, price: 0, total: kid.allowance, profit: null, ts });
+    }
+    const total = round2(kid.allowance * days);
+    kid.cash = round2(kid.cash + total);
+    kid.deposits = round2((kid.deposits || 0) + total);
+    kid.allowanceLastPaid = today;
+    const prev = kid.pendingAllowance || { total: 0, days: 0 };
+    kid.pendingAllowance = { total: round2(prev.total + total), days: prev.days + days };
+    paid.push(kid);
+  }
+  if (paid.length) save();
+  return paid;
+}
+
+// הילד ראה את ההודעה "קיבלתם דמי כיס"
+export function clearAllowanceNotice(id) {
+  const kid = kidById(id);
+  if (kid?.pendingAllowance) {
+    kid.pendingAllowance = null;
+    save();
+  }
+}
+
+export async function addKid({ name, avatar, pin, startingCash, allowance }) {
   const clean = cleanName(name);
   if (pin) validatePin(pin);
+  const daily = cleanAllowance(allowance);
   const cash = STARTING_OPTIONS.includes(Number(startingCash)) ? Number(startingCash) : DEFAULT_STARTING_CASH;
   const kid = {
     id: newId(),
@@ -110,17 +170,29 @@ export async function addKid({ name, avatar, pin, startingCash }) {
     transactions: [],
     lessonsDone: [],
     welcomed: false,
+    allowance: 0,
+    allowanceLastPaid: null,
+    deposits: 0,
+    pendingAllowance: null,
   };
+  startAllowance(kid, daily);
   state.kids.push(kid);
+  save();
+  applyAllowances();
+  // ההודעה על דמי הכיס של היום הראשון מיותרת - יש כבר הודעת "ברוכים הבאים"
+  kid.pendingAllowance = null;
   save();
   return kid;
 }
 
-export async function updateKid(id, { name, avatar, pin, removePin }) {
+export async function updateKid(id, { name, avatar, pin, removePin, allowance }) {
   const kid = kidById(id);
   if (!kid) throw new Error('לא נמצא');
   const clean = cleanName(name, id);
   if (pin) validatePin(pin);
+  const daily = cleanAllowance(allowance);
+  applyAllowances(); // קודם משלמים את מה שמגיע לפי הסכום הישן
+  startAllowance(kid, daily);
   kid.name = clean;
   if (AVATARS.includes(avatar)) kid.avatar = avatar;
   if (removePin) kid.pin = null;
@@ -128,10 +200,18 @@ export async function updateKid(id, { name, avatar, pin, removePin }) {
   save();
 }
 
-// מתחילים מחדש עם הקופה ההתחלתית (השיעורים שנלמדו נשמרים)
+// מתחילים מחדש עם הקופה ההתחלתית (השיעורים שנלמדו ודמי הכיס נשמרים; דמי הכיס ימשיכו ממחר)
 export function resetKid(id) {
   const kid = kidById(id);
-  Object.assign(kid, { cash: kid.startingCash, holdings: {}, transactions: [], createdAt: Date.now() });
+  Object.assign(kid, {
+    cash: kid.startingCash,
+    holdings: {},
+    transactions: [],
+    createdAt: Date.now(),
+    deposits: 0,
+    pendingAllowance: null,
+    allowanceLastPaid: kid.allowance > 0 ? dayKey() : null,
+  });
   save();
 }
 

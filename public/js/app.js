@@ -19,7 +19,9 @@ const num = (s) => `<span class="num">${s}</span>`;
 
 function fmtMoney(n, { sign = false } = {}) {
   const abs = Math.abs(n);
-  const s = (abs >= 1000 ? nf(0, 0) : nf(2, 2)).format(abs);
+  // 10,040 ₪ · 10 ₪ · 307.60 ₪ (בלי ".00" בסכומים שלמים)
+  const whole = Math.abs(abs - Math.round(abs)) < 0.005;
+  const s = (abs >= 1000 || whole ? nf(0, 0) : nf(2, 2)).format(abs);
   const prefix = n < -0.004 ? '-' : sign && n > 0.004 ? '+' : '';
   return num(`${prefix}${s} ₪`);
 }
@@ -376,6 +378,7 @@ function pageProfiles() {
     }).join('')}</div>` : `
       <div class="card empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p></div>`}
     <a class="btn ghost block" href="#/parent">🔒 אזור הורים</a>
+    ${isStandalone() ? '' : `<button class="btn ghost block" data-install ${ui.installPrompt ? '' : 'hidden'}>📲 התקנה כאפליקציה</button>`}
   `, { nav: false });
 
   $app.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', async () => {
@@ -393,6 +396,7 @@ function pageProfiles() {
       toast(ex.message);
     }
   }));
+  bindInstall();
 }
 
 // ================= אזור ההורים =================
@@ -452,6 +456,7 @@ async function pageParent() {
           <div class="grow">
             <div class="title">${esc(k.name)}${k.pin ? ' <span title="יש קוד">🔒</span>' : ''}</div>
             <div class="sub">${fmtMoney(p.total)} · <span class="${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span> · ${p.holdings.length} השקעות · ${k.lessonsDone.length}/${LESSONS.length} שיעורים</div>
+            ${k.allowance > 0 ? `<div class="sub">💰 דמי כיס: ${fmtMoney(k.allowance)} ליום · קיבל/ה עד עכשיו ${fmtMoney(p.deposits)}</div>` : ''}
           </div>
           <div class="row-actions">
             <button title="עריכה" data-edit="${esc(k.id)}">✏️</button>
@@ -479,8 +484,12 @@ async function pageParent() {
       <button class="btn ghost small" id="change-pin" style="align-self:flex-start">שינוי קוד הורים</button>
     </section>
 
-    <div class="notice warn"><span class="ico">📱</span><span>באייפון/אייפד (Safari): אם לא נכנסים לאתר 7 ימים, הדפדפן עלול למחוק את הנתונים. כדי למנוע את זה - הוסיפו את האתר למסך הבית (שיתוף ← "הוספה למסך הבית"), ושמרו גיבוי.</span></div>
+    <section class="card">
+      <h2>📲 התקנה כאפליקציה</h2>
+      ${installHtml()}
+    </section>
   `, { nav: false });
+  bindInstall();
 
   $app.querySelector('#lock').addEventListener('click', () => {
     ui.parentUnlocked = false;
@@ -539,6 +548,30 @@ async function pageParent() {
   if (form) bindKidForm(editing);
 }
 
+// ---------- התקנה (PWA) ----------
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function installHtml() {
+  if (isStandalone()) return '<p>✅ משקיעון מותקן כאפליקציה במכשיר הזה.</p>';
+  return `
+    <p class="muted">אפשר להתקין את משקיעון כמו אפליקציה: אייקון במסך הבית או בשולחן העבודה, פתיחה בלי דפדפן, ועבודה גם בלי אינטרנט.</p>
+    <button class="btn small" data-install style="align-self:flex-start" ${ui.installPrompt ? '' : 'hidden'}>📲 התקנה</button>
+    ${isIOS()
+      ? '<div class="notice warn"><span class="ico">📱</span><span>באייפון/אייפד: לוחצים על כפתור השיתוף <strong>⬆️</strong> ובוחרים <strong>"הוספה למסך הבית"</strong>. חשוב: בלי זה, Safari עלול למחוק את הנתונים אם לא נכנסים 7 ימים.</span></div>'
+      : `<p class="muted" style="font-size:14px" ${ui.installPrompt ? 'hidden' : ''}>אם אין כפתור: בתפריט הדפדפן (⋮) בוחרים "התקנת אפליקציה" או "הוספה למסך הבית".</p>`}`;
+}
+
+function bindInstall() {
+  $app.querySelectorAll('[data-install]').forEach((b) => b.addEventListener('click', async () => {
+    if (!ui.installPrompt) return;
+    ui.installPrompt.prompt();
+    await ui.installPrompt.userChoice.catch(() => {});
+    ui.installPrompt = null;
+    b.hidden = true;
+  }));
+}
+
 function kidFormHtml(kid) {
   const avatar = kid?.avatar || store.AVATARS.find((a) => !store.kids().some((k) => k.avatar === a)) || store.AVATARS[0];
   return `
@@ -553,6 +586,10 @@ function kidFormHtml(kid) {
       <div class="field"><label>סכום התחלתי</label>
         <div class="quick" id="cash-options">${store.STARTING_OPTIONS.map((v) => `<button type="button" data-cash="${v}" class="${v === store.DEFAULT_STARTING_CASH ? 'selected' : ''}">${num(nf(0, 0).format(v) + ' ₪')}</button>`).join('')}</div>
         <input type="hidden" id="cash" value="${store.DEFAULT_STARTING_CASH}"></div>`}
+      <div class="field"><label for="allowance">💰 דמי כיס יומיים</label>
+        <div class="quick">${[0, 5, 10, 20, 50].map((v) => `<button type="button" data-allow="${v}" class="${v === (kid?.allowance || 0) ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי'}</button>`).join('')}</div>
+        <div class="amount-wrap small"><input class="input" id="allowance" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${kid?.allowance || 0}" dir="ltr"><span class="cur">₪ ליום</span></div>
+        <span class="hint">כל יום הסכום הזה נכנס לקופה. גם בימים שלא נכנסים לאפליקציה הכסף מצטבר. ${kid?.allowance ? '' : 'מתחילים מהיום.'}</span></div>
       <div class="field"><label for="kpin">קוד אישי לילד/ה <span class="muted">(לא חובה)</span></label>
         <input class="input pin" id="kpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••" autocomplete="new-password">
         <span class="hint">${kid?.pin ? 'יש כבר קוד. השאירו ריק כדי לא לשנות אותו.' : 'כדי שאחים לא ייכנסו אחד לחשבון של השני.'}</span>
@@ -575,6 +612,10 @@ function bindKidForm(kid) {
     f.querySelector('#cash').value = b.dataset.cash;
     f.querySelectorAll('[data-cash]').forEach((x) => x.classList.toggle('selected', x === b));
   }));
+  const allowance = f.querySelector('#allowance');
+  const markAllowance = () => f.querySelectorAll('[data-allow]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.allow) === Number(allowance.value)));
+  f.querySelectorAll('[data-allow]').forEach((b) => b.addEventListener('click', () => { allowance.value = b.dataset.allow; markAllowance(); }));
+  allowance.addEventListener('input', markAllowance);
   f.querySelector('#cancel-form').addEventListener('click', () => { ui.parentForm = null; pageParent(); });
   f.querySelector('#name').focus();
   f.addEventListener('submit', async (e) => {
@@ -583,6 +624,7 @@ function bindKidForm(kid) {
       name: f.querySelector('#name').value,
       avatar: f.querySelector('#avatar').value,
       pin: f.querySelector('#kpin').value,
+      allowance: allowance.value,
     };
     try {
       if (kid) {
@@ -642,15 +684,17 @@ async function pageHome() {
   const tip = TIPS[Math.floor(Date.now() / 864e5) % TIPS.length];
   const earned = badges.filter((b) => b.earned).length;
   const points = valueHistory(kid, prices);
-  const recent = [...kid.transactions].reverse().slice(0, 8);
+  const recent = [...kid.transactions].sort((x, y) => y.ts - x.ts).slice(0, 8);
 
   render('home', `
     <section class="hero">
       <div class="label">${esc(kid.avatar)} השווי של התיק של ${esc(kid.name)}</div>
       <div class="big">${fmtMoney(p.total)}</div>
-      <div class="pill">${arrow(p.profit)} ${fmtMoney(p.profit, { sign: true })} (${fmtPct(p.profitPct)}) מאז שהתחלתם</div>
+      <div class="pill">${arrow(p.profit)} ${fmtMoney(p.profit, { sign: true })} (${fmtPct(p.profitPct)}) ${p.deposits ? 'רווח מההשקעות' : 'מאז שהתחלתם'}</div>
+      ${p.deposits ? `<div class="hero-sub">מתוך ${fmtMoney(p.received)} שקיבלתם (${fmtMoney(p.startingCash)} בהתחלה + ${fmtMoney(p.deposits)} דמי כיס)</div>` : ''}
       <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
     </section>
+    ${kid.allowance > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(kid.allowance)}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
 
     <div class="stats">
       <div class="stat"><div class="ico">💵</div><div class="v">${fmtMoney(p.cash)}</div><div class="l">מזומן</div></div>
@@ -696,6 +740,13 @@ async function pageHome() {
     <section class="card">
       <h2>🧾 מה עשיתי לאחרונה</h2>
       <div class="list">${recent.map((t) => {
+        if (t.side === 'deposit') {
+          return `<div class="row">
+            <div class="bubble" style="background:var(--yellow-soft)">💰</div>
+            <div class="grow"><div class="title">קיבלתי דמי כיס</div><div class="sub">${fmtWhen(t.ts)}</div></div>
+            <div class="end"><span class="chg up">${fmtMoney(t.total, { sign: true })}</span></div>
+          </div>`;
+        }
         const a = ASSET_MAP[t.symbol];
         if (!a) return '';
         return `<div class="row">
@@ -719,6 +770,22 @@ async function pageHome() {
       confirm: 'יאללה לשוק! 🛍️',
     });
     if (toMarket) go('#/market');
+    return;
+  }
+
+  // דמי כיס שנכנסו מאז הפעם הקודמת
+  const pending = kid.pendingAllowance;
+  if (pending?.total > 0) {
+    store.clearAllowanceNotice(kid.id);
+    confetti(['💰', '🪙', '💵', '🎉']);
+    await modal({
+      emoji: '💰',
+      title: `קיבלתם ${fmtMoney(pending.total)} דמי כיס!`,
+      text: pending.days > 1
+        ? `${pending.days} ימים × ${fmtMoney(kid.allowance)} נכנסו לקופה. מה תעשו איתם - תחסכו או תשקיעו?`
+        : 'הכסף נכנס לקופה. מה תעשו איתו - תחסכו או תשקיעו?',
+      confirm: 'יופי! 🎉',
+    });
   }
 }
 
@@ -1081,6 +1148,7 @@ async function route() {
   try {
     if (!store.storageOk) throw new Error('הדפדפן חוסם שמירת נתונים (אולי זה מצב גלישה בסתר). נסו בחלון רגיל.');
     await loadPrices();
+    store.applyAllowances(); // דמי כיס של הימים שעברו
     if (!store.hasParent()) return pageSetup();
     if (page === 'parent') return await pageParent();
     if (page === 'profiles' || !store.activeKid()) return pageProfiles();
@@ -1100,3 +1168,25 @@ async function route() {
 
 window.addEventListener('hashchange', route);
 route();
+
+// חוזרים לאפליקציה (למשל למחרת): משלמים דמי כיס ומרעננים אם צריך
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || document.querySelector('.modal')) return;
+  const stalePrices = Date.now() - pricesFetchedAt > 30 * 60 * 1000;
+  if (store.applyAllowances().length || stalePrices) route();
+});
+
+// ================= PWA: התקנה כאפליקציה ועבודה בלי אינטרנט =================
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  ui.installPrompt = e; // כפתור "התקנה" באזור ההורים ובמסך "מי משחק"
+  document.querySelectorAll('[data-install]').forEach((el) => { el.hidden = false; });
+});
+window.addEventListener('appinstalled', () => {
+  ui.installPrompt = null;
+  document.querySelectorAll('[data-install]').forEach((el) => { el.hidden = true; });
+  toast('משקיעון הותקן! 🎉');
+});

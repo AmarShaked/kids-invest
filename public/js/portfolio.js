@@ -26,12 +26,16 @@ export function portfolioOf(kid, prices) {
 
   const investedValue = holdings.reduce((s, h) => s + h.value, 0);
   const total = kid.cash + investedValue;
-  const base = kid.startingCash;
+  // הרווח מחושב מול כל הכסף שהילד קיבל: הסכום ההתחלתי + דמי הכיס (דמי כיס הם לא "רווח")
+  const deposits = kid.deposits || 0;
+  const base = kid.startingCash + deposits;
   return {
     cash: kid.cash,
     investedValue,
     total,
-    startingCash: base,
+    startingCash: kid.startingCash,
+    deposits,
+    received: base,
     profit: total - base,
     profitPct: ((total - base) / base) * 100,
     realizedProfit: kid.transactions.filter((t) => t.side === 'sell').reduce((s, t) => s + (t.profit || 0), 0),
@@ -71,6 +75,10 @@ export function valueHistory(kid, prices) {
   return times.map((T) => {
     while (i < txs.length && txs[i].ts <= T) {
       const x = txs[i++];
+      if (x.side === 'deposit') {
+        cash += x.total; // דמי כיס
+        continue;
+      }
       const sign = x.side === 'buy' ? 1 : -1;
       cash -= sign * x.total;
       qty[x.symbol] = (qty[x.symbol] || 0) + sign * x.quantity;
