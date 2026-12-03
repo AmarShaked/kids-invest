@@ -250,15 +250,17 @@ function render(active, content, { nav = true } = {}) {
   const kid = store.activeKid();
   $app.innerHTML = `
     <header class="topbar">
-      <a href="#/" class="logo">💰 משקיעון</a>
+      <a href="#/" class="logo">💰 <span class="logo-text">משקיעון</span></a>
       ${kid && nav ? `<div class="top-cash" title="כסף מזומן">💵 ${fmtMoney(kid.cash)}</div>
-      <button class="avatar-btn" id="avatar-btn" aria-label="תפריט">${esc(kid.avatar)}</button>` : ''}
+      <button class="avatar-btn" id="avatar-btn" aria-label="תפריט">${esc(kid.avatar)}</button>
+      <button class="logout-btn" id="logout-btn" title="התנתקות">🚪<span> יציאה</span></button>` : ''}
     </header>
     <main class="${nav ? '' : 'no-nav'}">${content}</main>
     ${nav ? `<nav class="bottom-nav">
       ${NAV.map(([href, ico, label, key]) => `<a href="${href}" class="${active === key ? 'active' : ''}"><span class="ico">${ico}</span>${label}</a>`).join('')}
     </nav>` : ''}`;
   bindMenu();
+  document.getElementById('logout-btn')?.addEventListener('click', logout);
   attachCharts();
 }
 
@@ -275,15 +277,12 @@ function bindMenu() {
     menu.innerHTML = `
       <div><strong>${esc(kid.avatar)} ${esc(kid.name)}</strong></div>
       <div class="muted" style="font-size:13px">במשחק מאז ${new Date(kid.createdAt).toLocaleDateString('he-IL')}</div>
-      <button class="btn ghost small" id="switch">🔄 החלפת משתמש</button>
-      <a class="btn ghost small" href="#/parent">🔒 אזור הורים</a>`;
+      <a class="btn ghost small" href="#/family">👨‍👩‍👧 לוח המשפחה</a>
+      <a class="btn ghost small" href="#/parent">🔒 אזור הורים</a>
+      <button class="btn red small" id="logout-menu">🚪 התנתקות</button>`;
     document.body.appendChild(menu);
-    menu.querySelector('#switch').addEventListener('click', () => {
-      store.logoutKid();
-      menu.remove();
-      go('#/profiles');
-    });
-    menu.querySelector('a').addEventListener('click', () => menu.remove());
+    menu.querySelector('#logout-menu').addEventListener('click', logout);
+    menu.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => menu.remove()));
     setTimeout(() => document.addEventListener('click', function off(ev) {
       if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', off); }
     }), 0);
@@ -353,49 +352,124 @@ function bindRestore() {
       const n = store.importBackup(await f.text());
       toast(`הגיבוי שוחזר: ${n} ילדים ✔️`);
       ui.parentUnlocked = false;
-      go('#/profiles');
+      go('#/family');
     } catch (ex) {
       toast(ex.message);
     }
   });
 }
 
-// ================= מי משחק עכשיו? =================
-function pageProfiles() {
-  const list = store.kids();
-  render('', `
-    <div class="landing-hero">
-      <div class="logo-big">💰</div>
-      <h1>מי משחק עכשיו?</h1>
-    </div>
-    ${list.length ? `<div class="profiles">${list.map((k) => {
-      const p = portfolioOf(k, prices);
-      return `<button class="profile" data-kid="${esc(k.id)}">
-        <span class="av">${esc(k.avatar)}</span>
-        <span class="pname">${esc(k.name)}${k.pin ? ' 🔒' : ''}</span>
-        <span class="chg ${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span>
-      </button>`;
-    }).join('')}</div>` : `
-      <div class="card empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p></div>`}
-    <a class="btn ghost block" href="#/parent">🔒 אזור הורים</a>
-    ${isStandalone() ? '' : `<button class="btn ghost block" data-install ${ui.installPrompt ? '' : 'hidden'}>📲 התקנה כאפליקציה</button>`}
-  `, { nav: false });
+// ================= לוח המשפחה (הדף הראשי - בלי להתחבר) =================
+// כולם יכולים לראות: טבלת המובילים, מה עלה/ירד היום, ואת ההישגים של המשפחה.
+// מכאן גם בוחרים "מי משחק עכשיו".
+async function loginFlow(id) {
+  const kid = store.kidById(id);
+  let pin = '';
+  if (store.kidHasPin(id)) {
+    pin = await modal({ emoji: kid.avatar, title: `היי ${esc(kid.name)}! מה הקוד שלך?`, confirm: 'כניסה', cancel: 'ביטול', pin: true });
+    if (pin == null) return;
+  }
+  try {
+    await store.loginKid(id, pin);
+    go('#/');
+  } catch (ex) {
+    toast(ex.message);
+  }
+}
 
-  $app.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', async () => {
-    const id = b.dataset.kid;
-    const kid = store.kidById(id);
-    let pin = '';
-    if (store.kidHasPin(id)) {
-      pin = await modal({ emoji: kid.avatar, title: `היי ${esc(kid.name)}! מה הקוד שלך?`, confirm: 'כניסה', cancel: 'ביטול', pin: true });
-      if (pin == null) return;
+function logout() {
+  store.logoutKid();
+  document.querySelector('.menu')?.remove();
+  toast('התנתקתם. להתראות! 👋');
+  go('#/family');
+}
+
+function pageFamily() {
+  const me = store.activeKid();
+  const kidsList = store.kids();
+  const ranks = rankings();
+
+  // מה זז היום בשוק (השינוי ביום המסחר האחרון)
+  const items = ASSETS.map(marketItem).filter((a) => a.changePct != null && a.price != null);
+  const byChange = [...items].sort((x, y) => y.changePct - x.changePct);
+  const gainers = byChange.filter((a) => a.changePct > 0.004).slice(0, 5);
+  const losers = byChange.filter((a) => a.changePct < -0.004).slice(-3).reverse();
+
+  // הישגי המשפחה
+  let best = null;
+  const holders = {};
+  for (const { kid, p } of ranks) {
+    for (const h of p.holdings) {
+      if (h.cost >= 10 && h.profitPct > 0.05 && (!best || h.profitPct > best.h.profitPct)) best = { kid, h };
+      (holders[h.symbol] ||= []).push(kid);
     }
-    try {
-      await store.loginKid(id, pin);
-      go('#/');
-    } catch (ex) {
-      toast(ex.message);
-    }
-  }));
+  }
+  const popular = Object.entries(holders).sort((x, y) => y[1].length - x[1].length)[0];
+  const familyTotal = ranks.reduce((s, r) => s + r.p.total, 0);
+  const familyProfit = ranks.reduce((s, r) => s + r.p.profit, 0);
+  const familyReceived = ranks.reduce((s, r) => s + r.p.received, 0);
+  const holdingsCount = ranks.reduce((s, r) => s + r.p.holdings.length, 0);
+
+  const moverRow = (a) => `
+    <a class="row" href="#/asset/${encodeURIComponent(a.symbol)}">
+      ${bubble(a)}
+      <div class="grow"><div class="title">${esc(a.name)}</div><div class="sub">${CATEGORIES[a.category].name} · ${fmtPrice(a.price)}</div></div>
+      <div class="end">${chg(a.changePct)}</div>
+    </a>`;
+
+  render('', `
+    <div class="family-head">
+      <div class="logo-small">💰</div>
+      <div><h1>משקיעון של המשפחה</h1><p class="muted">🕒 המחירים עודכנו ${fmtWhen(prices.updatedAt)}</p></div>
+    </div>
+
+    ${me ? `<a class="btn ghost block" href="#/">→ חזרה לתיק של ${esc(me.name)} ${esc(me.avatar)}</a>` : `
+    <section class="card">
+      <h2>🎮 מי משחק עכשיו?</h2>
+      ${kidsList.length ? `<div class="profiles mini">${kidsList.map((k) => `
+        <button class="profile" data-kid="${esc(k.id)}">
+          <span class="av">${esc(k.avatar)}</span>
+          <span class="pname">${esc(k.name)}${k.pin ? ' 🔒' : ''}</span>
+        </button>`).join('')}</div>`
+        : '<div class="empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p><a class="btn" href="#/parent">🔒 לאזור ההורים</a></div>'}
+    </section>`}
+
+    ${ranks.length ? `
+    <section class="card">
+      <h2>🏆 טבלת המובילים</h2>
+      ${leaderboardHtml(me?.id)}
+    </section>
+
+    <div class="stats">
+      <div class="stat"><div class="ico">💰</div><div class="v">${fmtMoney(familyTotal)}</div><div class="l">שווי כל המשפחה</div></div>
+      <div class="stat"><div class="ico">${familyProfit >= 0 ? '📈' : '📉'}</div><div class="v ${dir(familyProfit)}">${fmtPct(familyReceived ? (familyProfit / familyReceived) * 100 : 0)}</div><div class="l">רווח המשפחה</div></div>
+      <div class="stat"><div class="ico">🎒</div><div class="v">${num(holdingsCount)}</div><div class="l">השקעות</div></div>
+    </div>
+
+    ${best ? `<div class="notice hook"><span class="ico">🌟</span><span><strong>ההשקעה הכי מוצלחת במשפחה:</strong> ${esc(best.kid.avatar)} ${esc(best.kid.name)} עם ${esc(ASSET_MAP[best.h.symbol].name)} ${chg(best.h.profitPct)}</span></div>` : ''}
+    ${popular && popular[1].length >= 2 ? `<div class="notice info"><span class="ico">🔥</span><span><strong>הכי פופולרית במשפחה:</strong> ${esc(ASSET_MAP[popular[0]].name)} - ${popular[1].map((k) => esc(k.avatar)).join(' ')} משקיעים בה</span></div>` : ''}
+    ` : ''}
+
+    ${gainers.length ? `
+    <section class="card">
+      <h2>🚀 עלו היום</h2>
+      <div class="list">${gainers.map(moverRow).join('')}</div>
+    </section>` : ''}
+
+    ${losers.length ? `
+    <section class="card">
+      <h2>📉 ירדו היום</h2>
+      <div class="list">${losers.map(moverRow).join('')}</div>
+    </section>` : ''}
+
+    <p class="update-note">"היום" = השינוי ביום המסחר האחרון של כל השקעה. בסופי שבוע הבורסות סגורות (חוץ מהקריפטו).</p>
+
+    ${me ? '' : `
+    <a class="btn ghost block" href="#/parent">🔒 אזור הורים</a>
+    ${isStandalone() ? '' : `<button class="btn ghost block" data-install ${ui.installPrompt ? '' : 'hidden'}>📲 התקנה כאפליקציה</button>`}`}
+  `, { nav: !!me });
+
+  $app.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', () => loginFlow(b.dataset.kid)));
   bindInstall();
 }
 
@@ -504,7 +578,7 @@ async function pageParent() {
   $app.querySelector('#lock').addEventListener('click', () => {
     ui.parentUnlocked = false;
     ui.parentForm = null;
-    go(store.activeKid() ? '#/' : '#/profiles');
+    go(store.activeKid() ? '#/' : '#/family');
   });
   $app.querySelector('#add')?.addEventListener('click', () => { ui.parentForm = { mode: 'add' }; pageParent(); });
   $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
@@ -887,15 +961,16 @@ function pageAsset(symbol) {
   const base = ASSET_MAP[symbol];
   if (!base) { location.hash = '#/market'; return; }
   const a = marketItem(base);
+  // בלי ילד מחובר (למשל מלוח המשפחה) - הדף פתוח לצפייה בלבד
   const kid = store.activeKid();
-  const p = portfolioOf(kid, prices);
-  const h = p.holdings.find((x) => x.symbol === symbol) || null;
+  const p = kid ? portfolioOf(kid, prices) : null;
+  const h = p?.holdings.find((x) => x.symbol === symbol) || null;
   const unit = unitWord(a);
   let range = Number(prefs.get('range')) || 30;
   let side = 'buy';
 
   render('market', `
-    <a class="back" href="#/market">→ חזרה לשוק</a>
+    ${kid ? '<a class="back" href="#/market">→ חזרה לשוק</a>' : '<a class="back" href="#/family">→ חזרה ללוח המשפחה</a>'}
     <div class="asset-head">
       ${bubble(a)}
       <div><h1>${esc(a.name)}</h1><span class="tag">${CATEGORIES[a.category].emoji} ${CATEGORIES[a.category].name}</span></div>
@@ -942,6 +1017,12 @@ function pageAsset(symbol) {
       </div>
     </section>` : ''}
 
+    ${!kid ? `
+    <section class="card">
+      <h2>🛒 רוצים להשקיע?</h2>
+      <p class="muted">כדי לקנות, קודם בוחרים מי משחק.</p>
+      <a class="btn block" href="#/family">🎮 מי משחק עכשיו?</a>
+    </section>` : `
     <section class="card" id="trade">
       <h2>${h ? '🔁 לקנות או למכור' : '🛒 לקנות'}</h2>
       ${h ? '<div class="tabs buy-sell"><button data-side="buy" class="active">🛒 קנייה</button><button data-side="sell">💸 מכירה</button></div>' : ''}
@@ -950,10 +1031,10 @@ function pageAsset(symbol) {
       <div class="preview" id="preview"></div>
       <button class="btn green block" id="go" disabled>קנייה</button>
       <p class="muted" style="font-size:14px;text-align:center" id="avail"></p>
-    </section>
+    </section>`}
 
     ${updateNote()}
-  `);
+  `, { nav: !!kid });
 
   const drawChart = () => {
     prefs.set('range', range);
@@ -973,6 +1054,7 @@ function pageAsset(symbol) {
   };
   $app.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { range = Number(b.dataset.range); drawChart(); }));
   drawChart();
+  if (!kid) return; // צפייה בלבד
 
   const input = $app.querySelector('#amount');
   const go = $app.querySelector('#go');
@@ -1054,9 +1136,9 @@ function pageAsset(symbol) {
 }
 
 // ================= טבלת המובילים =================
-function pageLeaders() {
-  const me = store.activeKid();
-  const rows = rankings().map((r, i) => ({ rank: i + 1, ...r, me: r.kid.id === me.id }));
+// פודיום + שאר הדירוג. משותף לדף המובילים וללוח המשפחה
+function leaderboardHtml(meId) {
+  const rows = rankings().map((r, i) => ({ rank: i + 1, ...r, me: r.kid.id === meId }));
   const [first, second, third] = rows;
   const place = (r, cls, medal) => (r ? `
     <div class="place ${cls}">
@@ -1073,14 +1155,16 @@ function pageLeaders() {
       <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
       <div class="end"><span class="chg ${dir(r.p.profitPct)}">${fmtPct(r.p.profitPct)}</span></div>
     </div>`;
+  return `
+    <div class="podium">${place(second, 'second', '2')}${place(first, 'first', '👑')}${place(third, 'third', '3')}</div>
+    ${rows.length > 3 ? `<div class="list">${rows.slice(3).map(row).join('')}</div>` : ''}
+    ${rows.length < 2 ? '<div class="notice info"><span class="ico">👫</span><span>כדי להתחרות צריך עוד שחקנים. הורה יכול להוסיף ילדים באזור ההורים.</span></div>' : ''}`;
+}
 
+function pageLeaders() {
   render('leaders', `
     <div class="page-head"><h1>🏆 טבלת המובילים</h1><p class="muted">מי הרוויח הכי הרבה באחוזים? ככה זה הוגן גם כשהתחלתם עם סכומים שונים.</p></div>
-    <section class="card">
-      <div class="podium">${place(second, 'second', '2')}${place(first, 'first', '👑')}${place(third, 'third', '3')}</div>
-    </section>
-    ${rows.length > 3 ? `<section class="card"><div class="list">${rows.slice(3).map(row).join('')}</div></section>` : ''}
-    ${rows.length < 2 ? '<div class="notice info"><span class="ico">👫</span><span>כדי להתחרות צריך עוד שחקנים. הורה יכול להוסיף ילדים באזור ההורים.</span></div>' : ''}
+    <section class="card">${leaderboardHtml(store.activeKid().id)}</section>
     <div class="notice info"><span class="ico">💡</span><span>הטבלה מתעדכנת עם כל עדכון מחירים. בעולם האמיתי מה שחשוב זה איך מתנהלים לאורך זמן, לא ביום אחד.</span></div>
     ${updateNote()}
   `);
@@ -1171,7 +1255,9 @@ async function route() {
     store.applyAllowances(); // דמי כיס של הימים שעברו
     if (!store.hasParent()) return pageSetup();
     if (page === 'parent') return await pageParent();
-    if (page === 'profiles' || !store.activeKid()) return pageProfiles();
+    // לוח המשפחה: הדף הראשי כשאף אחד לא מחובר, ופתוח תמיד בכתובת #/family
+    if (page === 'family' || page === 'profiles') return pageFamily();
+    if (!store.activeKid()) return page === 'asset' ? pageAsset(decodeURIComponent(param || '')) : pageFamily();
     switch (page) {
       case 'market': return pageMarket();
       case 'asset': return pageAsset(decodeURIComponent(param || ''));
