@@ -63,9 +63,54 @@ async function loadPrevious() {
   return null;
 }
 
+// ---------- האם בכלל צריך לעדכן? ----------
+// GitHub לא תמיד מריץ משימות מתוזמנות בזמן (לפעמים מדלג). לכן יש ריצות גיבוי,
+// ובריצה מתוזמנת (ONLY_IF_STALE=1) מעדכנים רק אם מאז העדכון האחרון עברה שעת עדכון.
+const TZ = 'Asia/Jerusalem';
+function tzParts(ts) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date(ts)).map((x) => [x.type, Number(x.value)]));
+  return { y: p.year, mo: p.month, d: p.day };
+}
+// שעה בישראל -> חותמת זמן (כולל שעון קיץ)
+function zonedToUtc(y, mo, d, h, mi) {
+  const target = Date.UTC(y, mo - 1, d, h, mi);
+  let guess = target;
+  for (let i = 0; i < 2; i++) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+      timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+    }).formatToParts(new Date(guess)).map((x) => [x.type, Number(x.value)]));
+    guess -= Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - target;
+  }
+  return guess;
+}
+function lastScheduledTime(now = Date.now()) {
+  let latest = 0;
+  for (const back of [0, 1]) {
+    const { y, mo, d } = tzParts(now - back * 864e5);
+    for (const t of UPDATE_TIMES) {
+      const [h, mi] = t.split(':').map(Number);
+      const ts = zonedToUtc(y, mo, d, h, mi);
+      if (ts <= now && ts > latest) latest = ts;
+    }
+  }
+  return latest;
+}
+function setOutput(key, value) {
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+}
+
 async function main() {
   const prev = await loadPrevious();
   const now = Date.now();
+
+  if (process.env.ONLY_IF_STALE && prev?.updatedAt >= lastScheduledTime(now)) {
+    console.log(`Prices are already fresh (${new Date(prev.updatedAt).toISOString()}) - nothing to do`);
+    setOutput('skip', 'true');
+    return;
+  }
+  setOutput('skip', 'false');
 
   // לכל מטבע: השער העדכני + היסטוריה (כדי להמיר את הגרף לפי השער של אותו יום)
   const fx = {};

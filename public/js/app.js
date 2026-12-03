@@ -289,9 +289,13 @@ function bindMenu() {
   });
 }
 
+// מחירים שלא התעדכנו יותר מ-14 שעות (העדכון מתוכנן פעמיים ביום)
+const pricesStale = () => !prices.updatedAt || Date.now() - prices.updatedAt > 14 * 3600e3;
+
 function updateNote() {
   const times = (prices.updateTimes || []).join(' ו-');
-  return `<p class="update-note">🕒 המחירים עודכנו ${fmtWhen(prices.updatedAt)} · מתעדכנים פעמיים ביום (${times})<br>הכסף וירטואלי, המחירים אמיתיים. זה משחק ולא ייעוץ השקעות.</p>`;
+  return `${pricesStale() ? `<div class="notice warn"><span class="ico">⏳</span><span>המחירים לא התעדכנו מאז ${fmtWhen(prices.updatedAt)}. עד העדכון הבא, הרווח וההפסד לא משתנים.</span></div>` : ''}
+    <p class="update-note">🕒 המחירים עודכנו ${fmtWhen(prices.updatedAt)} · מתעדכנים פעמיים ביום (${times})<br>הכסף וירטואלי, המחירים אמיתיים. זה משחק ולא ייעוץ השקעות.</p>`;
 }
 
 // ================= הגדרה ראשונה (הורה) =================
@@ -530,7 +534,7 @@ async function pageParent() {
           <div class="grow">
             <div class="title">${esc(k.name)}${k.pin ? ' <span title="יש קוד">🔒</span>' : ''}</div>
             <div class="sub">${fmtMoney(p.total)} · <span class="${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span> · ${p.holdings.length} השקעות · ${k.lessonsDone.length}/${LESSONS.length} שיעורים</div>
-            ${p.deposits > 0 ? `<div class="sub">💰 קיבל/ה דמי כיס: ${fmtMoney(p.deposits)} עד עכשיו</div>` : ''}
+            ${p.deposits > 0 ? `<div class="sub">💰 קיבל/ה דמי כיס ובונוסים: ${fmtMoney(p.deposits)} עד עכשיו</div>` : ''}
           </div>
           <div class="row-actions">
             <button title="עריכה" data-edit="${esc(k.id)}">✏️</button>
@@ -551,6 +555,19 @@ async function pageParent() {
       <p class="muted" style="font-size:14px">${store.getAllowance() > 0 ? `עכשיו: <strong>${fmtMoney(store.getAllowance())} ליום</strong> לכל ילד.` : 'עכשיו: אין דמי כיס.'}</p>
       <div class="error-msg" id="aerr"></div>
       <button class="btn small" type="submit" style="align-self:flex-start" id="save-allowance" disabled>שמירה</button>
+    </form>
+
+    <form class="card" id="bonus-form">
+      <h2>🎓 בונוס על למידה</h2>
+      <p class="muted">ילד שמסיים שיעור (עונה נכון בחידון) מקבל בונוס לקופה, ומי שמסיים את כל ${LESSONS.length} השיעורים מקבל בונוס גדול. כל בונוס ניתן פעם אחת בלבד.</p>
+      <div class="field"><label for="bonus-lesson">על כל שיעור</label>
+        <div class="quick">${[0, 20, 50, 100].map((v) => `<button type="button" data-bl="${v}" class="${v === store.getBonuses().lesson ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי'}</button>`).join('')}</div>
+        <div class="amount-wrap small"><input class="input" id="bonus-lesson" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${store.getBonuses().lesson}" dir="ltr"><span class="cur">₪</span></div></div>
+      <div class="field"><label for="bonus-all">על סיום כל השיעורים</label>
+        <div class="quick">${[0, 200, 500, 1000].map((v) => `<button type="button" data-ba="${v}" class="${v === store.getBonuses().all ? 'selected' : ''}">${v ? num(`${nf(0, 0).format(v)} ₪`) : 'בלי'}</button>`).join('')}</div>
+        <div class="amount-wrap small"><input class="input" id="bonus-all" type="number" inputmode="decimal" min="0" max="10000" step="any" value="${store.getBonuses().all}" dir="ltr"><span class="cur">₪</span></div></div>
+      <div class="error-msg" id="berr"></div>
+      <button class="btn small" type="submit" style="align-self:flex-start" id="save-bonus" disabled>שמירה</button>
     </form>
 
     <section class="card">
@@ -616,6 +633,30 @@ async function pageParent() {
     }
   });
   bindRestore();
+  // בונוס על למידה
+  const bf = $app.querySelector('#bonus-form');
+  const bl = bf.querySelector('#bonus-lesson');
+  const ba = bf.querySelector('#bonus-all');
+  const syncBonus = () => {
+    bf.querySelectorAll('[data-bl]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.bl) === Number(bl.value)));
+    bf.querySelectorAll('[data-ba]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.ba) === Number(ba.value)));
+    const cur = store.getBonuses();
+    bf.querySelector('#save-bonus').disabled = Number(bl.value) === cur.lesson && Number(ba.value) === cur.all;
+  };
+  bf.querySelectorAll('[data-bl]').forEach((b) => b.addEventListener('click', () => { bl.value = b.dataset.bl; syncBonus(); }));
+  bf.querySelectorAll('[data-ba]').forEach((b) => b.addEventListener('click', () => { ba.value = b.dataset.ba; syncBonus(); }));
+  [bl, ba].forEach((el) => el.addEventListener('input', syncBonus));
+  bf.addEventListener('submit', (e) => {
+    e.preventDefault();
+    try {
+      store.setBonuses({ lesson: bl.value, all: ba.value });
+      toast('הבונוס על למידה עודכן ✔️');
+      pageParent();
+    } catch (ex) {
+      bf.querySelector('#berr').textContent = ex.message;
+    }
+  });
+
   // דמי כיס - הגדרה כללית לכל הילדים
   const af = $app.querySelector('#allowance-form');
   const allowanceInput = af.querySelector('#allowance');
@@ -763,10 +804,19 @@ function moodFor(p, hasHoldings) {
   return '🐢 ירידות קורות גם למשקיעים הכי טובים. מה אפשר ללמוד מזה?';
 }
 
+// דירוג לפי אחוז הרווח. אחוז זהה (כפי שמוצג - עד 2 ספרות אחרי הנקודה) = תיקו באותו מקום,
+// והמקום הבא מדלג (1, 1, 3)
 function rankings() {
-  return store.kids()
+  const key = (pct) => Math.round(pct * 100);
+  const rows = store.kids()
     .map((k) => ({ kid: k, p: portfolioOf(k, prices) }))
-    .sort((a, b) => b.p.profitPct - a.p.profitPct || b.p.total - a.p.total);
+    .sort((a, b) => key(b.p.profitPct) - key(a.p.profitPct) || a.kid.name.localeCompare(b.kid.name, 'he'));
+  rows.forEach((r, i) => {
+    const prevRow = rows[i - 1];
+    r.rank = prevRow && key(prevRow.p.profitPct) === key(r.p.profitPct) ? prevRow.rank : i + 1;
+  });
+  rows.forEach((r) => { r.tied = rows.filter((x) => x.rank === r.rank).length > 1; });
+  return rows;
 }
 
 async function pageHome() {
@@ -774,7 +824,8 @@ async function pageHome() {
   const p = portfolioOf(kid, prices);
   const badges = computeBadges(kid, p);
   const ranks = rankings();
-  const myRank = ranks.findIndex((r) => r.kid.id === kid.id) + 1;
+  const mine = ranks.find((r) => r.kid.id === kid.id);
+  const myRank = mine.tied ? `${mine.rank} 🤝` : mine.rank;
   const tip = TIPS[Math.floor(Date.now() / 864e5) % TIPS.length];
   const earned = badges.filter((b) => b.earned).length;
   const points = valueHistory(kid, prices);
@@ -785,7 +836,7 @@ async function pageHome() {
       <div class="label">${esc(kid.avatar)} השווי של התיק של ${esc(kid.name)}</div>
       <div class="big">${fmtMoney(p.total)}</div>
       <div class="pill">${arrow(p.profit)} ${fmtMoney(p.profit, { sign: true })} (${fmtPct(p.profitPct)}) ${p.deposits ? 'רווח מההשקעות' : 'מאז שהתחלתם'}</div>
-      ${p.deposits ? `<div class="hero-sub">מתוך ${fmtMoney(p.received)} שקיבלתם (${fmtMoney(p.startingCash)} בהתחלה + ${fmtMoney(p.deposits)} דמי כיס)</div>` : ''}
+      ${p.deposits ? `<div class="hero-sub">מתוך ${fmtMoney(p.received)} שקיבלתם (${fmtMoney(p.startingCash)} בהתחלה + ${fmtMoney(p.deposits)} דמי כיס ובונוסים)</div>` : ''}
       <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
     </section>
     ${store.getAllowance() > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(store.getAllowance())}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
@@ -835,9 +886,12 @@ async function pageHome() {
       <h2>🧾 מה עשיתי לאחרונה</h2>
       <div class="list">${recent.map((t) => {
         if (t.side === 'deposit') {
+          const [ico, title] = t.kind === 'lesson'
+            ? ['🎓', `בונוס על שיעור${t.label ? `: ${esc(t.label)}` : ''}`]
+            : t.kind === 'allLessons' ? ['🏆', 'בונוס: סיימתי את כל השיעורים!'] : ['💰', 'קיבלתי דמי כיס'];
           return `<div class="row">
-            <div class="bubble" style="background:var(--yellow-soft)">💰</div>
-            <div class="grow"><div class="title">קיבלתי דמי כיס</div><div class="sub">${fmtWhen(t.ts)}</div></div>
+            <div class="bubble" style="background:var(--yellow-soft)">${ico}</div>
+            <div class="grow"><div class="title">${title}</div><div class="sub">${fmtWhen(t.ts)}</div></div>
             <div class="end"><span class="chg up">${fmtMoney(t.total, { sign: true })}</span></div>
           </div>`;
         }
@@ -878,6 +932,19 @@ async function pageHome() {
       text: pending.days > 1
         ? `דמי כיס של ${pending.days} ימים נכנסו לקופה. מה תעשו איתם - תחסכו או תשקיעו?`
         : 'הכסף נכנס לקופה. מה תעשו איתו - תחסכו או תשקיעו?',
+      confirm: 'יופי! 🎉',
+    });
+  }
+
+  // בונוס על שיעורים שהושלמו לפני שהיה בונוס (פעם אחת)
+  const bonus = kid.pendingBonus;
+  if (bonus?.total > 0) {
+    store.clearBonusNotice(kid.id);
+    confetti(['🎓', '💰', '🎉', '⭐']);
+    await modal({
+      emoji: '🎓',
+      title: `קיבלתם ${fmtMoney(bonus.total)} בונוס על למידה!`,
+      text: `על ${bonus.lessons} שיעורים שכבר סיימתם${bonus.all ? ', ועוד בונוס על סיום כל השיעורים' : ''}. מעכשיו - על כל שיעור חדש שתסיימו יש בונוס!`,
       confirm: 'יופי! 🎉',
     });
   }
@@ -1138,25 +1205,37 @@ function pageAsset(symbol) {
 // ================= טבלת המובילים =================
 // פודיום + שאר הדירוג. משותף לדף המובילים וללוח המשפחה
 function leaderboardHtml(meId) {
-  const rows = rankings().map((r, i) => ({ rank: i + 1, ...r, me: r.kid.id === meId }));
+  const rows = rankings().map((r) => ({ ...r, me: r.kid.id === meId }));
   const [first, second, third] = rows;
-  const place = (r, cls, medal) => (r ? `
+  // הגובה והמדליה לפי המקום האמיתי - בתיקו על המקום הראשון שניהם מקבלים כתר
+  const look = { 1: ['first', '👑'], 2: ['second', '2'], 3: ['third', '3'] };
+  const place = (r) => {
+    if (!r) return '<div></div>';
+    const [cls, medal] = look[r.rank] || ['third', r.rank];
+    return `
     <div class="place ${cls}">
       <div class="av">${esc(r.kid.avatar)}</div>
       <div class="pname">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div>
       <span class="chg ${dir(r.p.profitPct)}" style="font-size:16px">${fmtPct(r.p.profitPct)}</span>
       <div class="muted" style="font-size:13px">${fmtMoney(r.p.total)}</div>
+      ${r.tied ? '<span class="tie-tag">🤝 תיקו</span>' : ''}
       <div class="block">${medal}</div>
-    </div>` : '<div></div>');
+    </div>`;
+  };
   const row = (r) => `
     <div class="row ${r.me ? 'me' : ''}">
       <div class="rank">${r.rank}</div>
       ${avatarBubble(r.kid)}
-      <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
+      <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}${r.tied ? ' <span class="tie-tag">🤝 תיקו</span>' : ''}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
       <div class="end"><span class="chg ${dir(r.p.profitPct)}">${fmtPct(r.p.profitPct)}</span></div>
     </div>`;
+  const topTied = rows.filter((r) => r.rank === 1).length;
+  const tieBanner = rows.length > 1 && topTied > 1
+    ? `<div class="tie-banner">🤝 ${topTied === rows.length ? 'כולם בתיקו!' : `תיקו במקום הראשון בין ${topTied} שחקנים!`}</div>`
+    : '';
   return `
-    <div class="podium">${place(second, 'second', '2')}${place(first, 'first', '👑')}${place(third, 'third', '3')}</div>
+    ${tieBanner}
+    <div class="podium">${place(second)}${place(first)}${place(third)}</div>
     ${rows.length > 3 ? `<div class="list">${rows.slice(3).map(row).join('')}</div>` : ''}
     ${rows.length < 2 ? '<div class="notice info"><span class="ico">👫</span><span>כדי להתחרות צריך עוד שחקנים. הורה יכול להוסיף ילדים באזור ההורים.</span></div>' : ''}`;
 }
@@ -1175,6 +1254,12 @@ function pageLearn() {
   const done = new Set(store.activeKid().lessonsDone);
   render('learn', `
     <div class="page-head"><h1>📚 לומדים להשקיע</h1><p class="muted">שיעורים קצרים עם חידון בסוף. עונים נכון ומקבלים ✅</p></div>
+    ${(() => {
+      const { lesson, all } = store.getBonuses();
+      if (!lesson && !all) return '';
+      const parts = [lesson ? `על כל שיעור שמסיימים: <strong>${fmtMoney(lesson)}</strong>` : '', all ? `על סיום כל השיעורים: <strong>${fmtMoney(all)}</strong> נוספים!` : ''].filter(Boolean);
+      return `<div class="notice allowance"><span class="ico">🎓</span><span>בונוס לקופה! ${parts.join(' · ')}</span></div>`;
+    })()}
     <section class="card">
       <div class="card-head"><strong>ההתקדמות שלי</strong><span class="muted">${num(`${done.size}/${LESSONS.length}`)}</span></div>
       <div class="progress"><div style="width:${(done.size / LESSONS.length) * 100}%"></div></div>
@@ -1219,11 +1304,24 @@ function pageLesson(id) {
     if (solved) return;
     const before = computeBadges(kid, portfolioOf(kid, prices)).filter((x) => x.earned).map((x) => x.id);
     const out = $app.querySelector('#quiz-result');
-    if (store.answerLesson(kid.id, id, Number(b.dataset.a))) {
+    const res = store.answerLesson(kid.id, id, Number(b.dataset.a));
+    if (res.correct) {
       solved = true;
       b.classList.add('correct');
-      out.innerHTML = '<strong class="up" style="font-size:18px">🎉 נכון מאוד! כל הכבוד!</strong>';
-      confetti(['✅', '🎉', '🧠', '⭐']);
+      out.innerHTML = `<strong class="up" style="font-size:18px">🎉 נכון מאוד! כל הכבוד!</strong>${res.bonus ? `<div class="bonus-line">🎓 קיבלתם <strong>${fmtMoney(res.bonus)}</strong> בונוס לקופה!</div>` : ''}`;
+      confetti(res.bonus ? ['🎓', '💰', '🎉', '⭐'] : ['✅', '🎉', '🧠', '⭐']);
+      // מעדכנים את הסכום בסרגל העליון
+      const cashEl = document.querySelector('.top-cash');
+      if (cashEl) cashEl.innerHTML = `💵 ${fmtMoney(store.activeKid().cash)}`;
+      if (res.allBonus) {
+        await modal({
+          emoji: '🏆',
+          title: 'סיימתם את כל השיעורים!',
+          text: `אתם עכשיו מומחי השקעות 🧠 וקיבלתם בונוס ענק של ${fmtMoney(res.allBonus)} לקופה!`,
+          confirm: 'יששש! 🎉',
+        });
+        confetti(['🏆', '💰', '🎉', '🧠']);
+      }
       const after = computeBadges(kid, portfolioOf(kid, prices));
       for (const nb of after.filter((x) => x.earned && !before.includes(x.id))) {
         await modal({ emoji: nb.emoji, title: `תג חדש: ${esc(nb.name)}!`, text: esc(nb.desc), confirm: 'איזה כיף! 🎉' });

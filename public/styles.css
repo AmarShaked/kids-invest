@@ -191,6 +191,7 @@ main { max-width: 760px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + 3
 .tagline-big { font-weight: 700; font-size: 17px; }
 .notice.hook { background: var(--green-soft); }
 .notice.allowance { background: var(--yellow-soft); }
+.bonus-line { margin-top: 6px; font-size: 17px; }
 .hero .hero-sub { font-size: 14px; opacity: .9; }
 .amount-wrap.small .input { font-size: 20px; padding: 10px 16px; padding-inline-end: 80px; }
 .amount-wrap.small .cur { font-size: 16px; }
@@ -246,6 +247,8 @@ main { max-width: 760px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + 3
 .podium .third .block { height: 60px; background: linear-gradient(#f3b98a, #d98b4d); }
 .rank { width: 32px; text-align: center; font-weight: 800; color: var(--muted); }
 .row.me { background: var(--yellow-soft); border-radius: 14px; border-bottom-color: transparent; padding-inline: 8px; }
+.tie-tag { display: inline-block; background: var(--primary-soft); color: var(--primary); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.tie-banner { text-align: center; font-weight: 800; font-size: 17px; background: var(--primary-soft); color: var(--primary); border-radius: 14px; padding: 8px; }
 
 /* ---------- badges ---------- */
 .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }

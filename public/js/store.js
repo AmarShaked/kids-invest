@@ -307,16 +307,95 @@ export function trade(kidId, { symbol, side, amount, all }, prices) {
 }
 
 // ---------- שיעורים ----------
+// ---------- בונוס על למידה ----------
+// על כל שיעור שמסיימים (עונים נכון בחידון) - בונוס לקופה, ועל סיום כל השיעורים - בונוס גדול.
+// הסכומים נקבעים באזור ההורים. הבונוס נחשב "כסף שהתקבל" (כמו דמי כיס), לא רווח מהשקעות.
+export const DEFAULT_LESSON_BONUS = 50;
+export const DEFAULT_ALL_LESSONS_BONUS = 500;
+export const getBonuses = () => ({
+  lesson: state.lessonBonus ?? DEFAULT_LESSON_BONUS,
+  all: state.allLessonsBonus ?? DEFAULT_ALL_LESSONS_BONUS,
+});
+
+export function setBonuses({ lesson, all }) {
+  const l = round2(Number(lesson) || 0);
+  const a = round2(Number(all) || 0);
+  if (l < 0 || l > 1000) throw new Error('הבונוס לשיעור צריך להיות בין 0 ל-1,000 ₪');
+  if (a < 0 || a > 10000) throw new Error('הבונוס על כל השיעורים צריך להיות בין 0 ל-10,000 ₪');
+  state.lessonBonus = l;
+  state.allLessonsBonus = a;
+  save();
+}
+
+// מכניס כסף לקופה (דמי כיס/בונוס) ורושם את זה ברשימת הפעולות
+function credit(kid, total, kind, label) {
+  if (!(total > 0)) return 0;
+  kid.transactions.push({ symbol: null, side: 'deposit', kind, label, quantity: 0, price: 0, total, profit: null, ts: Date.now() });
+  kid.cash = round2(kid.cash + total);
+  kid.deposits = round2((kid.deposits || 0) + total);
+  return total;
+}
+
+// משלם בונוס על שיעורים שהושלמו ועוד לא קיבלו עליהם בונוס. מחזיר כמה שולם
+function payLessonBonuses(kid) {
+  const { lesson, all } = getBonuses();
+  kid.lessonBonusPaid ||= [];
+  const result = { lessons: 0, lessonsTotal: 0, all: 0 };
+  for (const id of kid.lessonsDone) {
+    if (kid.lessonBonusPaid.includes(id)) continue;
+    kid.lessonBonusPaid.push(id);
+    const title = LESSONS.find((l) => l.id === id)?.title || '';
+    const paid = credit(kid, lesson, 'lesson', title);
+    if (paid) {
+      result.lessons++;
+      result.lessonsTotal += paid;
+    }
+  }
+  const allDone = LESSONS.every((l) => kid.lessonsDone.includes(l.id));
+  if (allDone && !kid.allLessonsBonusPaid) {
+    kid.allLessonsBonusPaid = true;
+    result.all = credit(kid, all, 'allLessons', 'סיימתם את כל השיעורים');
+  }
+  return result;
+}
+
+// פעם אחת: ילדים שסיימו שיעורים לפני שהיה בונוס מקבלים עליהם עכשיו (עם הודעה)
+if (!state.lessonBonusMigrated) {
+  state.lessonBonusMigrated = true;
+  for (const kid of state.kids) {
+    const r = payLessonBonuses(kid);
+    const total = r.lessonsTotal + r.all;
+    if (total > 0) kid.pendingBonus = { total, lessons: r.lessons, all: r.all };
+  }
+  if (state.parent) {
+    try { save(); } catch { /* נשמור בפעם הבאה */ }
+  }
+}
+
+export function clearBonusNotice(id) {
+  const kid = kidById(id);
+  if (kid?.pendingBonus) {
+    kid.pendingBonus = null;
+    save();
+  }
+}
+
+// מחזיר { correct, bonus, allBonus } - כמה בונוס התקבל עכשיו
 export function answerLesson(kidId, lessonId, answer) {
   const lesson = LESSONS.find((l) => l.id === lessonId);
   if (!lesson) throw new Error('שיעור לא נמצא');
   const correct = Number(answer) === lesson.quiz.correct;
   const kid = kidById(kidId);
+  let bonus = 0;
+  let allBonus = 0;
   if (correct && !kid.lessonsDone.includes(lessonId)) {
     kid.lessonsDone.push(lessonId);
+    const r = payLessonBonuses(kid);
+    bonus = r.lessonsTotal;
+    allBonus = r.all;
     save();
   }
-  return correct;
+  return { correct, bonus, allBonus };
 }
 
 // ---------- גיבוי ----------

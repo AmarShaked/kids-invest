@@ -1,15 +1,21 @@
 # מפרסם את האתר ב-GitHub Pages:
 # - בכל push ל-main
-# - פעמיים ביום, אחרי 10:00 ו-23:30 שעון ישראל (08:10 ו-21:40 UTC, מתאים גם לשעון קיץ), כדי לעדכן מחירים
-# בכל ריצה מושכים מחירים טריים ל-public/data/prices.json ומפרסמים את התיקייה public.
+# - מחירים פעמיים ביום, אחרי 10:00 ו-23:30 שעון ישראל.
+#   GitHub לפעמים מדלג על ריצות מתוזמנות, לכן לכל שעת עדכון יש גם ריצות גיבוי.
+#   ריצה מתוזמנת מעדכנת רק אם המחירים באתר באמת ישנים (אחרת היא מסתיימת מיד).
+#   השעות ב-UTC: ישראל היא UTC+2 בחורף ו-UTC+3 בקיץ.
 name: Publish site + prices
 
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '10 8 * * *'
-    - cron: '40 21 * * *'
+    - cron: '12 8 * * *'    # אחרי 10:00 (חורף) / 11:12 (קיץ)
+    - cron: '47 9 * * *'    # גיבוי
+    - cron: '23 11 * * *'   # גיבוי
+    - cron: '42 21 * * *'   # אחרי 23:30 (חורף) / 00:42 (קיץ)
+    - cron: '17 23 * * *'   # גיבוי
+    - cron: '33 1 * * *'    # גיבוי
   workflow_dispatch:
 
 permissions:
@@ -24,6 +30,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.prices.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,19 +40,25 @@ jobs:
           node-version: 22
 
       - name: Fetch prices
+        id: prices
         env:
           # אם Yahoo לא עונה - ממשיכים עם המחירים שכבר באתר
           PREV_PRICES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/prices.json
+          # בריצה מתוזמנת: לעדכן רק אם צריך
+          ONLY_IF_STALE: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: node scripts/update-prices.js
 
       - uses: actions/configure-pages@v5
+        if: steps.prices.outputs.skip != 'true'
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.prices.outputs.skip != 'true'
         with:
           path: public
 
   deploy:
     needs: build
+    if: needs.build.outputs.skip != 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
