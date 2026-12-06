@@ -1035,6 +1035,20 @@ function chestCardHtml(kid) {
 }
 const CHEST_TIERS_UI = (i) => store.CHEST_TIERS[i].name;
 
+// טוען את התיבה התלת-מימדית (רק אם הדפדפן תומך ב-WebGL). מחזיר null אם לא הצליח
+let activeChestView = null;
+async function load3DChest(container, tier) {
+  try {
+    const test = document.createElement('canvas');
+    if (!(test.getContext('webgl2') || test.getContext('webgl'))) return null;
+    const { createChest3D } = await import('./chest3d.js');
+    return await createChest3D(container, tier);
+  } catch (err) {
+    console.warn('3D chest unavailable', err);
+    return null;
+  }
+}
+
 function pageChest() {
   const kid = store.activeKid();
   let r = kid.lastChestResult;
@@ -1060,9 +1074,9 @@ function pageChest() {
     <div class="chest-stage" id="stage" style="${tierStyle(r ? r.steps[0] : 0)}">
       <div class="rays"></div>
       <div class="flash" id="flash"></div>
-      <div class="tier-label" id="tier-label">${store.CHEST_TIERS[r ? r.steps[0] : 0].name}</div>
+      <div class="tier-label" id="tier-label"><span class="tname">${store.CHEST_TIERS[r ? r.steps[0] : 0].name}</span></div>
       <div class="upgrade-pop" id="upgrade-pop"></div>
-      <button class="chest" id="chest" aria-label="לפתוח את התיבה">${chestSvg()}</button>
+      <div class="chest3d-wrap" id="chest" role="button" tabindex="0" aria-label="לפתוח את התיבה"><div class="chest fallback">${chestSvg()}</div></div>
       <div class="taps" id="taps">${'<span></span>'.repeat(4)}</div>
       <p class="chest-hint" id="hint">לחצו על התיבה! 👆</p>
       <div id="reward"></div>
@@ -1089,14 +1103,40 @@ function pageChest() {
     e.target.textContent = m ? '🔊 עם צליל' : '🔇 בלי צליל';
   });
 
+  // התיבה: בתלת-מימד אם אפשר; אחרת התיבה השטוחה (CSS). לשתיהן אותן פעולות
+  const fb = chest.querySelector('.fallback');
+  let view = {
+    setTier() {},
+    shake() { fb.classList.remove('shake'); void fb.offsetWidth; fb.classList.add('shake'); },
+    upgrade() {},
+    open() { fb.classList.add('open'); },
+  };
+  load3DChest(chest, shown).then((v) => {
+    if (!v || !chest.isConnected) { v?.dispose(); return; }
+    fb.remove();
+    view = v;
+    activeChestView = v;
+  });
+
   const setTier = (i) => {
     shown = i;
     stage.setAttribute('style', tierStyle(i));
-    label.textContent = store.CHEST_TIERS[i].name;
+    label.innerHTML = `<span class="tname">${store.CHEST_TIERS[i].name}</span>`;
     stage.dataset.tier = i;
+    view.setTier(i);
   };
+  chest.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chest.click(); } });
 
-  chest.addEventListener('click', async () => {
+  // לחיצות שמגיעות בזמן אנימציה לא הולכות לאיבוד - הן נכנסות לתור
+  let queued = 0;
+  chest.addEventListener('click', () => {
+    if (done) return;
+    if (busy) { queued = Math.min(queued + 1, 4 - taps); return; }
+    tap();
+  });
+  const drainQueue = () => { if (queued > 0 && !done) { queued--; tap(); } };
+
+  async function tap() {
     if (busy || done) return;
     busy = true;
     try {
@@ -1115,39 +1155,41 @@ function pageChest() {
 
     if (taps <= 3) {
       const next = r.steps[taps];
-      chest.classList.remove('shake');
-      void chest.offsetWidth;
-      chest.classList.add('shake');
+      view.shake();
       beep(260 + shown * 110 + taps * 70, { dur: 0.1 });
-      await sleep(330);
+      await sleep(380);
       if (next > shown) {
         flash.classList.remove('go');
         void flash.offsetWidth;
         flash.classList.add('go');
         setTier(next);
-        pop.textContent = `⬆️ שודרגה! ${store.CHEST_TIERS[next].name}!`;
-        pop.classList.remove('show');
-        void pop.offsetWidth;
-        pop.classList.add('show');
+        view.upgrade(next);
+        // שם התיבה עצמו "קופץ" ומתחלף: ⬆️ תיבת זהב!
+        label.innerHTML = `<span class="arrow">⬆️</span> <span class="tname">${store.CHEST_TIERS[next].name}!</span>`;
+        label.classList.remove('bump');
+        void label.offsetWidth;
+        label.classList.add('bump');
+        void pop;
         chime([523, 659, 784, 1047].map((f) => f * (1 + next * 0.12)));
         confetti(next >= 3 ? ['💎', '✨', '💜', '⭐'] : next === 2 ? ['⭐', '✨', '🟡'] : ['✨', '⚪']);
         await sleep(700);
       }
       hint.textContent = taps === 3 ? 'לחיצה אחרונה - פותחים! 🎉' : `עוד ${3 - taps} ${3 - taps === 1 ? 'לחיצה' : 'לחיצות'} לשדרוג... 👆`;
       busy = false;
+      drainQueue();
       return;
     }
 
     // פתיחה!
     done = true;
-    chest.classList.add('open');
+    view.open();
     stage.classList.add('opened');
     chime([392, 523, 659, 784, 1047, 1319], 0.08);
     confetti(['💰', '🪙', '🎉', '⭐', r.tier >= 3 ? '💎' : '✨']);
     hint.textContent = '';
     store.markChestSeen(kid.id);
     const gift = r.gift ? ASSET_MAP[r.gift.symbol] : null;
-    await sleep(450);
+    await sleep(activeChestView ? 1400 : 450); // נותנים לראות את המכסה נפתח והמטבעות עפים
     $app.querySelector('#reward').innerHTML = `
       <div class="reward-card">
         <div class="reward-title">${store.CHEST_TIERS[r.tier].name}!</div>
@@ -1160,10 +1202,10 @@ function pageChest() {
           <a class="btn small" href="#/">יופי! 🎉</a>
         </div>
       </div>`;
-    $app.querySelector('.reward-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $app.querySelector('.reward-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     const cashEl = document.querySelector('.top-cash');
     if (cashEl) cashEl.innerHTML = `💵 ${fmtMoney(store.activeKid().cash)}`;
-  });
+  }
 }
 
 // ================= השוק =================
@@ -1562,6 +1604,8 @@ async function route() {
   const [page, param] = location.hash.replace(/^#\/?/, '').split('/');
   window.scrollTo(0, 0);
   document.getElementById('modal-root').innerHTML = '';
+  activeChestView?.dispose(); // עוצרים את התלת-מימד כשעוזבים את מסך התיבה
+  activeChestView = null;
   if (page !== 'parent') { ui.parentUnlocked = false; ui.parentForm = null; }
   try {
     if (!store.storageOk) throw new Error('הדפדפן חוסם שמירת נתונים (אולי זה מצב גלישה בסתר). נסו בחלון רגיל.');

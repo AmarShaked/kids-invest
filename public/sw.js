@@ -60,6 +60,6 @@ self.addEventListener('fetch', (event) => {
   const sameOrigin = url.origin === self.location.origin;
   const isFont = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!sameOrigin && !isFont) return;
-  const isStatic = isFont || /\/(logos|icons)\//.test(url.pathname);
+  const isStatic = isFont || /\/(logos|icons|vendor)\//.test(url.pathname);
   event.respondWith(isStatic ? cacheFirst(request) : networkFirst(request));
 });
