@@ -1,6 +1,6 @@
 // כל הנתונים נשמרים בדפדפן (localStorage) - אין שרת.
 // מבנה: הורה אחד עם קוד, וכמה ילדים - לכל ילד קופה, השקעות, פעולות ושיעורים.
-import { ASSET_MAP } from './assets.js';
+import { ASSETS, ASSET_MAP } from './assets.js';
 import { LESSONS } from './lessons.js';
 
 const KEY = 'mashkiyon:v1';
@@ -307,6 +307,90 @@ export function trade(kidId, { symbol, side, amount, all }, prices) {
 }
 
 // ---------- שיעורים ----------
+// ---------- תיבה יומית ----------
+// כל ילד יכול לפתוח תיבה אחת ביום (לפי תאריך בישראל). לוחצים 3 פעמים - בכל לחיצה יש סיכוי
+// שהתיבה תשתדרג (עץ ← כסף ← זהב ← יהלום) - ובלחיצה הרביעית היא נפתחת.
+// התוצאה נקבעת מראש ברגע שלוחצים "לפתוח" (ונשמרת), כך שרענון הדף לא מגריל מחדש.
+// הפרסים נחשבים "כסף שהתקבל" (כמו דמי כיס) - לא רווח - כך שהמזל לא משנה את טבלת המובילים.
+export const CHEST_TIERS = [
+  { id: 'wood', name: 'תיבת עץ', cash: [10, 30], gift: [0, 0], giftChance: 0 },
+  { id: 'silver', name: 'תיבת כסף', cash: [30, 80], gift: [0, 0], giftChance: 0 },
+  { id: 'gold', name: 'תיבת זהב', cash: [80, 200], gift: [50, 150], giftChance: 0.35 },
+  { id: 'diamond', name: 'תיבת יהלום', cash: [200, 500], gift: [150, 300], giftChance: 1 },
+];
+const UPGRADE_CHANCE = [0.35, 0.25, 0.15]; // הסיכוי לעלות מכל דרגה בכל לחיצה
+const UPGRADE_TAPS = 3;
+
+export const chestsEnabled = () => state.chestsEnabled !== false;
+export function setChestsEnabled(on) {
+  state.chestsEnabled = !!on;
+  save();
+}
+
+export const chestAvailable = (kid) => chestsEnabled() && !!kid && kid.lastChestDay !== dayKey();
+
+// הרצף הנוכחי (ימים רצופים שבהם נפתחה תיבה). אם פספסו יום - הרצף כבר נשבר
+export function currentStreak(kid) {
+  if (!kid?.lastChestDay) return 0;
+  const today = dayKey();
+  return kid.lastChestDay === today || kid.lastChestDay === addDays(today, -1) ? kid.streak || 0 : 0;
+}
+
+const randInt = (min, max, step = 5) => Math.round((min + Math.random() * (max - min)) / step) * step;
+
+export function claimDailyChest(kidId, prices) {
+  const kid = kidById(kidId);
+  if (!chestAvailable(kid)) throw new Error('כבר פתחתם את התיבה של היום. נתראה מחר! 👋');
+  const today = dayKey();
+  kid.streak = kid.lastChestDay === addDays(today, -1) ? (kid.streak || 0) + 1 : 1;
+  kid.lastChestDay = today;
+  kid.bestStreak = Math.max(kid.bestStreak || 0, kid.streak);
+  kid.chestsOpened = (kid.chestsOpened || 0) + 1;
+
+  // רצף ארוך = סיכוי גבוה יותר לשדרוג; כל 7 ימים ברצף מתחילים מתיבת כסף
+  const streakBonus = Math.min(0.10, (kid.streak - 1) * 0.02);
+  let tier = kid.streak % 7 === 0 ? 1 : 0;
+  const steps = [tier];
+  for (let i = 0; i < UPGRADE_TAPS; i++) {
+    if (tier < CHEST_TIERS.length - 1 && Math.random() < UPGRADE_CHANCE[tier] + streakBonus) tier++;
+    steps.push(tier);
+  }
+
+  const t = CHEST_TIERS[tier];
+  const cash = randInt(t.cash[0], t.cash[1]);
+  credit(kid, cash, 'chest', t.name);
+
+  // מניה במתנה: חברה/מדד/משאב/מטבע אקראי שיש לו מחיר (בלי אג"ח - זה פחות מרגש)
+  let gift = null;
+  if (Math.random() < t.giftChance) {
+    const pool = ASSETS.filter((a) => a.category !== 'bonds' && prices?.assets?.[a.symbol]?.price);
+    const asset = pool[Math.floor(Math.random() * pool.length)];
+    if (asset) {
+      const value = randInt(t.gift[0], t.gift[1]);
+      const price = prices.assets[asset.symbol].price;
+      const quantity = value / price;
+      credit(kid, value, 'chestGift', asset.name); // הכסף "נכנס" ומיד קונה את המניה
+      kid.cash = round2(kid.cash - value);
+      const h = kid.holdings[asset.symbol];
+      kid.holdings[asset.symbol] = { quantity: (h?.quantity || 0) + quantity, cost: (h?.cost || 0) + value };
+      kid.transactions.push({ symbol: asset.symbol, side: 'buy', kind: 'gift', quantity, price, total: value, profit: null, ts: Date.now() });
+      gift = { symbol: asset.symbol, value, quantity };
+    }
+  }
+
+  kid.lastChestResult = { day: today, steps, tier, cash, gift, streak: kid.streak, seen: false };
+  save();
+  return kid.lastChestResult;
+}
+
+export function markChestSeen(kidId) {
+  const kid = kidById(kidId);
+  if (kid?.lastChestResult && !kid.lastChestResult.seen) {
+    kid.lastChestResult.seen = true;
+    save();
+  }
+}
+
 // ---------- בונוס על למידה ----------
 // על כל שיעור שמסיימים (עונים נכון בחידון) - בונוס לקופה, ועל סיום כל השיעורים - בונוס גדול.
 // הסכומים נקבעים באזור ההורים. הבונוס נחשב "כסף שהתקבל" (כמו דמי כיס), לא רווח מהשקעות.

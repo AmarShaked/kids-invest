@@ -60,9 +60,11 @@ const productsLabel = (a) => ({
 }[a.category] || 'מוצרים שאתם מכירים');
 const isFund = (a) => a.category === 'index' || a.category === 'bonds';
 // "קניתי קוקה-קולה" אבל "השקעתי במדינת ישראל"
-const actionText = (t, a) => (isFund(a)
-  ? `${t.side === 'buy' ? 'השקעתי ב' : 'משכתי מ'}${a.name}`
-  : `${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${a.name}`);
+const actionText = (t, a) => (t.kind === 'gift'
+  ? `🎁 קיבלתי במתנה: ${a.name}`
+  : isFund(a)
+    ? `${t.side === 'buy' ? 'השקעתי ב' : 'משכתי מ'}${a.name}`
+    : `${t.side === 'buy' ? 'קניתי' : 'מכרתי'} ${a.name}`);
 const CUR_SIGN = { USD: '$', EUR: '€' };
 // המחיר המקורי בסוגריים, למשל ($3,690.30). USX = סנטים של דולר (קפה, חיטה, מיץ תפוזים)
 function nativeText(a) {
@@ -434,6 +436,7 @@ function pageFamily() {
         <button class="profile" data-kid="${esc(k.id)}">
           <span class="av">${esc(k.avatar)}</span>
           <span class="pname">${esc(k.name)}${k.pin ? ' 🔒' : ''}</span>
+          ${store.chestAvailable(k) ? '<span class="chest-dot" title="התיבה היומית מחכה!">🎁</span>' : ''}
         </button>`).join('')}</div>`
         : '<div class="empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p><a class="btn" href="#/parent">🔒 לאזור ההורים</a></div>'}
     </section>`}
@@ -557,6 +560,12 @@ async function pageParent() {
       <button class="btn small" type="submit" style="align-self:flex-start" id="save-allowance" disabled>שמירה</button>
     </form>
 
+    <section class="card">
+      <h2>🎁 תיבה יומית</h2>
+      <p class="muted">כל ילד פותח תיבה אחת ביום ומקבל פרס לקופה (מ-10 ₪ בתיבת עץ ועד 500 ₪ ומניה במתנה בתיבת יהלום). כמו דמי כיס - נחשב כסף שהתקבל ולא רווח, כך שהמזל לא משנה את טבלת המובילים.</p>
+      <label class="check"><input type="checkbox" id="chests-on" ${store.chestsEnabled() ? 'checked' : ''}> התיבה היומית פעילה</label>
+    </section>
+
     <form class="card" id="bonus-form">
       <h2>🎓 בונוס על למידה</h2>
       <p class="muted">ילד שמסיים שיעור (עונה נכון בחידון) מקבל בונוס לקופה, ומי שמסיים את כל ${LESSONS.length} השיעורים מקבל בונוס גדול. כל בונוס ניתן פעם אחת בלבד.</p>
@@ -633,6 +642,11 @@ async function pageParent() {
     }
   });
   bindRestore();
+  $app.querySelector('#chests-on').addEventListener('change', (e) => {
+    store.setChestsEnabled(e.target.checked);
+    toast(e.target.checked ? 'התיבה היומית הופעלה 🎁' : 'התיבה היומית כובתה');
+  });
+
   // בונוס על למידה
   const bf = $app.querySelector('#bonus-form');
   const bl = bf.querySelector('#bonus-lesson');
@@ -829,7 +843,8 @@ async function pageHome() {
   const tip = TIPS[Math.floor(Date.now() / 864e5) % TIPS.length];
   const earned = badges.filter((b) => b.earned).length;
   const points = valueHistory(kid, prices);
-  const recent = [...kid.transactions].sort((x, y) => y.ts - x.ts).slice(0, 8);
+  // (הכסף של "מניה במתנה" נכנס ומיד קונה - מציגים רק את המתנה עצמה)
+  const recent = [...kid.transactions].filter((t) => t.kind !== 'chestGift').sort((x, y) => y.ts - x.ts).slice(0, 8);
 
   render('home', `
     <section class="hero">
@@ -840,6 +855,8 @@ async function pageHome() {
       <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
     </section>
     ${store.getAllowance() > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(store.getAllowance())}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
+
+    ${chestCardHtml(kid)}
 
     <div class="stats">
       <div class="stat"><div class="ico">💵</div><div class="v">${fmtMoney(p.cash)}</div><div class="l">מזומן</div></div>
@@ -886,9 +903,11 @@ async function pageHome() {
       <h2>🧾 מה עשיתי לאחרונה</h2>
       <div class="list">${recent.map((t) => {
         if (t.side === 'deposit') {
-          const [ico, title] = t.kind === 'lesson'
-            ? ['🎓', `בונוס על שיעור${t.label ? `: ${esc(t.label)}` : ''}`]
-            : t.kind === 'allLessons' ? ['🏆', 'בונוס: סיימתי את כל השיעורים!'] : ['💰', 'קיבלתי דמי כיס'];
+          const [ico, title] = {
+            lesson: ['🎓', `בונוס על שיעור${t.label ? `: ${esc(t.label)}` : ''}`],
+            allLessons: ['🏆', 'בונוס: סיימתי את כל השיעורים!'],
+            chest: ['🎁', `תיבה יומית: ${esc(t.label || '')}`],
+          }[t.kind] || ['💰', 'קיבלתי דמי כיס'];
           return `<div class="row">
             <div class="bubble" style="background:var(--yellow-soft)">${ico}</div>
             <div class="grow"><div class="title">${title}</div><div class="sub">${fmtWhen(t.ts)}</div></div>
@@ -948,6 +967,203 @@ async function pageHome() {
       confirm: 'יופי! 🎉',
     });
   }
+}
+
+// ================= תיבה יומית =================
+const TIER_LOOK = [
+  { c1: '#b7743b', c2: '#6f3d14', c3: '#f5c26b', glow: '#f0a95b' },
+  { c1: '#e2e8f0', c2: '#7b8aa0', c3: '#ffffff', glow: '#bcd3f5' },
+  { c1: '#fcd34d', c2: '#b45309', c3: '#fff7d1', glow: '#ffd23f' },
+  { c1: 'linear-gradient(135deg,#67e8f9,#a78bfa 55%,#f0abfc)', c2: '#4c1d95', c3: '#e0f2fe', glow: '#b794ff' },
+];
+const tierStyle = (i) => Object.entries(TIER_LOOK[i]).map(([k, v]) => `--${k}:${v}`).join(';');
+const chestSvg = () => `
+  <div class="lid"><span class="band b1"></span><span class="band b2"></span></div>
+  <div class="body"><span class="band b1"></span><span class="band b2"></span></div>
+  <div class="lock"></div>
+  <div class="shine"></div>`;
+
+// כמה זמן עד שהתיבה הבאה תהיה מוכנה (חצות בישראל)
+function untilTomorrow() {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+    .format(new Date()).split(':').map(Number);
+  const left = 24 * 60 - (h * 60 + m);
+  const hh = Math.floor(left / 60);
+  const mm = left % 60;
+  return hh ? `${hh} שעות ו-${mm} דקות` : `${mm} דקות`;
+}
+
+// צלילים קטנים בלי קבצים (Web Audio). אפשר להשתיק
+let audioCtx;
+function beep(freq, { dur = 0.12, type = 'triangle', vol = 0.12, delay = 0 } = {}) {
+  if (prefs.get('mute') === '1') return;
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = audioCtx.currentTime + delay;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t0);
+    o.stop(t0 + dur);
+  } catch { /* אין צליל - לא נורא */ }
+}
+const chime = (notes, gap = 0.09) => notes.forEach((f, i) => beep(f, { delay: i * gap, dur: 0.18 }));
+
+function chestCardHtml(kid) {
+  if (!store.chestsEnabled()) return '';
+  const streak = store.currentStreak(kid);
+  const streakTxt = streak ? `<span class="streak">🔥 רצף: ${streak} ${streak === 1 ? 'יום' : 'ימים'}</span>` : '';
+  if (store.chestAvailable(kid)) {
+    return `
+      <a class="chest-card ready" href="#/chest">
+        <div class="mini-chest" style="${tierStyle(0)}">${chestSvg()}</div>
+        <div class="grow"><h2>🎁 התיבה היומית מחכה לכם!</h2><p>לחצו כדי לפתוח - אולי היא תשתדרג? ${streakTxt}</p></div>
+        <span class="btn small">לפתוח!</span>
+      </a>`;
+  }
+  const r = kid.lastChestResult;
+  const got = r ? `קיבלתם היום ${CHEST_TIERS_UI(r.tier)}: ${fmtMoney(r.cash)}${r.gift ? ` + ${esc(ASSET_MAP[r.gift.symbol]?.name || '')} במתנה` : ''}.` : '';
+  return `
+    <div class="chest-card">
+      <div class="mini-chest opened" style="${tierStyle(r?.tier || 0)}">${chestSvg()}</div>
+      <div class="grow"><h2>🎁 התיבה הבאה בעוד ${untilTomorrow()}</h2><p>${got} ${streakTxt}</p></div>
+    </div>`;
+}
+const CHEST_TIERS_UI = (i) => store.CHEST_TIERS[i].name;
+
+function pageChest() {
+  const kid = store.activeKid();
+  let r = kid.lastChestResult;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  const pendingAnim = r && r.day === today && !r.seen;
+  if (!pendingAnim && !store.chestAvailable(kid)) {
+    render('home', `
+      <a class="back" href="#/">→ חזרה</a>
+      <section class="card empty">
+        <div class="big-emoji">🎁</div>
+        <h2>${store.chestsEnabled() ? 'כבר פתחתם את התיבה של היום' : 'התיבה היומית כבויה'}</h2>
+        <p class="muted">${store.chestsEnabled() ? `התיבה הבאה תחכה לכם בעוד ${untilTomorrow()}. אל תשברו את הרצף! 🔥` : 'ההורה יכול להפעיל אותה באזור ההורים.'}</p>
+        <a class="btn" href="#/">לבית שלי</a>
+      </section>`);
+    return;
+  }
+
+  // תיבה שכבר נפתחה (נבחרה) אבל האנימציה לא הסתיימה - ממשיכים איתה; אחרת תיבה חדשה בלחיצה הראשונה
+  if (!pendingAnim) r = null;
+  const muted = prefs.get('mute') === '1';
+  render('home', `
+    <div class="chest-top"><a class="back" href="#/">→ חזרה</a><button class="link" id="mute">${muted ? '🔇 בלי צליל' : '🔊 עם צליל'}</button></div>
+    <div class="chest-stage" id="stage" style="${tierStyle(r ? r.steps[0] : 0)}">
+      <div class="rays"></div>
+      <div class="flash" id="flash"></div>
+      <div class="tier-label" id="tier-label">${store.CHEST_TIERS[r ? r.steps[0] : 0].name}</div>
+      <div class="upgrade-pop" id="upgrade-pop"></div>
+      <button class="chest" id="chest" aria-label="לפתוח את התיבה">${chestSvg()}</button>
+      <div class="taps" id="taps">${'<span></span>'.repeat(4)}</div>
+      <p class="chest-hint" id="hint">לחצו על התיבה! 👆</p>
+      <div id="reward"></div>
+    </div>
+    <p class="update-note">בכל לחיצה יש סיכוי שהתיבה תשתדרג: עץ ← כסף ← זהב ← יהלום. רצף ימים מגדיל את הסיכוי!</p>
+  `);
+
+  const stage = $app.querySelector('#stage');
+  const chest = $app.querySelector('#chest');
+  const label = $app.querySelector('#tier-label');
+  const hint = $app.querySelector('#hint');
+  const pop = $app.querySelector('#upgrade-pop');
+  const flash = $app.querySelector('#flash');
+  const dots = [...$app.querySelectorAll('#taps span')];
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let taps = 0;
+  let shown = r ? r.steps[0] : 0;
+  let busy = false;
+  let done = false;
+
+  $app.querySelector('#mute').addEventListener('click', (e) => {
+    const m = prefs.get('mute') === '1';
+    prefs.set('mute', m ? '0' : '1');
+    e.target.textContent = m ? '🔊 עם צליל' : '🔇 בלי צליל';
+  });
+
+  const setTier = (i) => {
+    shown = i;
+    stage.setAttribute('style', tierStyle(i));
+    label.textContent = store.CHEST_TIERS[i].name;
+    stage.dataset.tier = i;
+  };
+
+  chest.addEventListener('click', async () => {
+    if (busy || done) return;
+    busy = true;
+    try {
+      // הלחיצה הראשונה "תופסת" את התיבה - התוצאה נקבעת ונשמרת עכשיו
+      if (!r) {
+        r = store.claimDailyChest(kid.id, prices);
+        setTier(r.steps[0]);
+      }
+    } catch (ex) {
+      toast(ex.message);
+      busy = false;
+      return;
+    }
+    taps++;
+    dots.forEach((d, i) => d.classList.toggle('used', i < taps));
+
+    if (taps <= 3) {
+      const next = r.steps[taps];
+      chest.classList.remove('shake');
+      void chest.offsetWidth;
+      chest.classList.add('shake');
+      beep(260 + shown * 110 + taps * 70, { dur: 0.1 });
+      await sleep(330);
+      if (next > shown) {
+        flash.classList.remove('go');
+        void flash.offsetWidth;
+        flash.classList.add('go');
+        setTier(next);
+        pop.textContent = `⬆️ שודרגה! ${store.CHEST_TIERS[next].name}!`;
+        pop.classList.remove('show');
+        void pop.offsetWidth;
+        pop.classList.add('show');
+        chime([523, 659, 784, 1047].map((f) => f * (1 + next * 0.12)));
+        confetti(next >= 3 ? ['💎', '✨', '💜', '⭐'] : next === 2 ? ['⭐', '✨', '🟡'] : ['✨', '⚪']);
+        await sleep(700);
+      }
+      hint.textContent = taps === 3 ? 'לחיצה אחרונה - פותחים! 🎉' : `עוד ${3 - taps} ${3 - taps === 1 ? 'לחיצה' : 'לחיצות'} לשדרוג... 👆`;
+      busy = false;
+      return;
+    }
+
+    // פתיחה!
+    done = true;
+    chest.classList.add('open');
+    stage.classList.add('opened');
+    chime([392, 523, 659, 784, 1047, 1319], 0.08);
+    confetti(['💰', '🪙', '🎉', '⭐', r.tier >= 3 ? '💎' : '✨']);
+    hint.textContent = '';
+    store.markChestSeen(kid.id);
+    const gift = r.gift ? ASSET_MAP[r.gift.symbol] : null;
+    await sleep(450);
+    $app.querySelector('#reward').innerHTML = `
+      <div class="reward-card">
+        <div class="reward-title">${store.CHEST_TIERS[r.tier].name}!</div>
+        <div class="reward-cash">+${fmtMoney(r.cash)}</div>
+        <div class="muted">נכנסו לקופה</div>
+        ${gift ? `<div class="reward-gift">${bubble(gift)}<div><strong>מניה במתנה!</strong><br>${esc(gift.name)} בשווי ${fmtMoney(r.gift.value)}</div></div>` : ''}
+        ${r.streak > 1 ? `<div class="streak big">🔥 רצף של ${r.streak} ימים!</div>` : '<div class="muted" style="font-size:14px">תחזרו מחר כדי להתחיל רצף 🔥</div>'}
+        <div class="reward-actions">
+          ${gift ? `<a class="btn ghost small" href="#/asset/${encodeURIComponent(gift.symbol)}">לדף של ${esc(gift.name)} ←</a>` : ''}
+          <a class="btn small" href="#/">יופי! 🎉</a>
+        </div>
+      </div>`;
+    $app.querySelector('.reward-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const cashEl = document.querySelector('.top-cash');
+    if (cashEl) cashEl.innerHTML = `💵 ${fmtMoney(store.activeKid().cash)}`;
+  });
 }
 
 // ================= השוק =================
@@ -1362,6 +1578,7 @@ async function route() {
       case 'leaders': return pageLeaders();
       case 'learn': return pageLearn();
       case 'lesson': return pageLesson(param);
+      case 'chest': return pageChest();
       default: return await pageHome();
     }
   } catch (err) {

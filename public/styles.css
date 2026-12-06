@@ -325,3 +325,69 @@ main.no-nav { padding-bottom: 40px; max-width: 560px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- תיבה יומית ---------- */
+.profile { position: relative; }
+.chest-dot { position: absolute; top: 4px; inset-inline-start: 6px; font-size: 20px; animation: bob 1.4s ease-in-out infinite; }
+
+.chest-card { display: flex; align-items: center; gap: 14px; background: var(--card); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); }
+.chest-card h2 { font-size: 17px; }
+.chest-card p { font-size: 14px; color: var(--muted); }
+.chest-card .grow { flex: 1; min-width: 0; }
+.chest-card.ready { background: linear-gradient(135deg, #fff6dc, #ffe6b3); border: 2px solid var(--yellow); }
+.chest-card.ready .mini-chest { animation: wiggle 1.6s ease-in-out infinite; }
+.streak { display: inline-block; font-weight: 700; color: #e8590c; white-space: nowrap; }
+.streak.big { font-size: 18px; margin-top: 6px; }
+
+/* התיבה עצמה - ציור ב-CSS. הצבעים מגיעים מהמשתנים --c1/--c2/--c3/--glow לפי הדרגה */
+.chest, .mini-chest { position: relative; width: 190px; height: 160px; border: 0; background: none; padding: 0; display: block; }
+.mini-chest { width: 62px; height: 52px; flex: none; }
+.chest .lid, .chest .body, .mini-chest .lid, .mini-chest .body { position: absolute; left: 0; right: 0; background: var(--c1); border: 6px solid var(--c2); overflow: hidden; }
+.mini-chest .lid, .mini-chest .body { border-width: 3px; }
+.chest .lid, .mini-chest .lid { top: 0; height: 40%; border-radius: 45% 45% 10% 10% / 80% 80% 10% 10%; transform-origin: 50% 100%; transition: transform .45s cubic-bezier(.3,1.6,.5,1); z-index: 2; }
+.chest .body, .mini-chest .body { bottom: 0; height: 64%; border-radius: 8px 8px 16px 16px; }
+.band { position: absolute; top: 0; bottom: 0; width: 13%; background: var(--c2); opacity: .85; }
+.band.b1 { inset-inline-start: 18%; }
+.band.b2 { inset-inline-end: 18%; }
+.chest .lock, .mini-chest .lock { position: absolute; left: 50%; top: 30%; width: 22%; height: 28%; transform: translateX(-50%); background: var(--c3); border: 5px solid var(--c2); border-radius: 10px; z-index: 3; }
+.mini-chest .lock { border-width: 2px; border-radius: 4px; }
+.shine { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.45) 45%, transparent 60%); background-size: 250% 100%; animation: shine 2.6s linear infinite; mix-blend-mode: soft-light; border-radius: 16px; }
+.mini-chest.opened .lid { transform: translateY(-10%) rotate(-12deg); }
+
+.chest-top { display: flex; justify-content: space-between; align-items: center; }
+.chest-stage { position: relative; overflow: hidden; border-radius: 28px; min-height: 66vh; padding: 28px 16px 24px; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--glow) 55%, transparent) 0%, #1d1b3a 62%); transition: background .4s; }
+.chest-stage .rays { position: absolute; inset: -60%; background: repeating-conic-gradient(from 0deg, rgba(255,255,255,.07) 0deg 9deg, transparent 9deg 18deg); animation: spin 24s linear infinite; pointer-events: none; }
+.chest-stage .chest { cursor: pointer; animation: idle 2.2s ease-in-out infinite; filter: drop-shadow(0 0 28px var(--glow)); z-index: 2; -webkit-tap-highlight-color: transparent; }
+.chest-stage .chest:active { transform: scale(.94); }
+.chest.shake { animation: chestShake .33s ease-in-out; }
+.chest.open { animation: none; }
+.chest.open .lid { transform: translateY(-70%) rotate(-28deg); }
+.chest-stage.opened .rays { animation-duration: 6s; }
+.tier-label { font-size: 30px; font-weight: 800; text-shadow: 0 0 18px var(--glow), 0 2px 0 rgba(0,0,0,.4); z-index: 2; }
+.chest-stage[data-tier="3"] .tier-label { background: linear-gradient(90deg, #67e8f9, #c4b5fd, #f0abfc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.upgrade-pop { position: absolute; top: 5%; z-index: 5; font-size: 26px; font-weight: 800; color: #fff; text-shadow: 0 0 20px var(--glow); opacity: 0; pointer-events: none; }
+.upgrade-pop.show { animation: upPop 1.1s ease-out; }
+.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+.flash.go { animation: flashGo .5s ease-out; }
+.taps { display: flex; gap: 10px; z-index: 2; }
+.taps span { width: 14px; height: 14px; border-radius: 50%; background: rgba(255,255,255,.28); transition: background .2s, transform .2s; }
+.taps span.used { background: #fff; transform: scale(1.2); }
+.chest-hint { font-size: 18px; font-weight: 700; z-index: 2; min-height: 1.5em; }
+.reward-card { position: relative; z-index: 3; background: #fff; color: var(--ink); border-radius: 24px; padding: 20px; width: min(100%, 340px); text-align: center; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 0 40px var(--glow); animation: pop .35s; }
+.reward-title { font-size: 22px; font-weight: 800; }
+.reward-cash { font-size: 44px; font-weight: 800; color: var(--green); line-height: 1.1; }
+.reward-gift { display: flex; align-items: center; gap: 10px; background: var(--yellow-soft); border-radius: 16px; padding: 10px; text-align: start; margin-top: 6px; }
+.reward-actions { display: flex; gap: 8px; justify-content: center; margin-top: 8px; flex-wrap: wrap; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes idle { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-8px) rotate(-1.5deg); } }
+@keyframes wiggle { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(-8deg); } 85% { transform: rotate(8deg); } 95% { transform: rotate(-4deg); } }
+@keyframes chestShake { 0% { transform: scale(1); } 20% { transform: scale(1.12, .9) rotate(-6deg); } 45% { transform: scale(.95, 1.08) rotate(6deg); } 70% { transform: scale(1.05) rotate(-3deg); } 100% { transform: scale(1); } }
+@keyframes flashGo { 0% { opacity: .9; } 100% { opacity: 0; } }
+@keyframes upPop { 0% { opacity: 0; transform: translateY(20px) scale(.6); } 25% { opacity: 1; transform: translateY(0) scale(1.15); } 80% { opacity: 1; transform: translateY(-10px) scale(1); } 100% { opacity: 0; transform: translateY(-30px); } }
+@keyframes shine { 0% { background-position: 150% 0; } 100% { background-position: -100% 0; } }
+/* אחרי הפתיחה: התיבה קטנה ופינה מקום לכרטיס הפרס */
+.chest-stage.opened { justify-content: flex-start; }
+.chest-stage.opened .chest { width: 130px; height: 110px; transition: width .4s, height .4s; }
+.chest-stage.opened .taps, .chest-stage.opened .chest-hint { display: none; }

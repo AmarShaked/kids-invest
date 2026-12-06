@@ -113,5 +113,7 @@ export function computeBadges(kid, portfolio) {
     { id: 'patient', emoji: '🐢', name: 'משקיעים סבלניים', desc: 'במשחק כבר 30 יום', earned: Date.now() - kid.createdAt >= 30 * DAY },
     { id: 'student', emoji: '🎓', name: 'סקרנים', desc: 'סיימתם 3 שיעורים', earned: lessonsDone >= 3 },
     { id: 'scholar', emoji: '🧠', name: 'מומחי השקעות', desc: 'סיימתם את כל השיעורים', earned: lessonsDone >= LESSONS.length },
+    { id: 'streak7', emoji: '🔥', name: 'רצף שבועי', desc: 'פתחתם תיבה 7 ימים ברצף', earned: (kid.bestStreak || 0) >= 7 },
+    { id: 'chests10', emoji: '🎁', name: 'אספני תיבות', desc: 'פתחתם 10 תיבות יומיות', earned: (kid.chestsOpened || 0) >= 10 },
   ];
 }
