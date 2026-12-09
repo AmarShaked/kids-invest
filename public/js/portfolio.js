@@ -29,15 +29,20 @@ export function portfolioOf(kid, prices) {
   // הרווח מחושב מול כל הכסף שהילד קיבל: הסכום ההתחלתי + דמי הכיס (דמי כיס הם לא "רווח")
   const deposits = kid.deposits || 0;
   const base = kid.startingCash + deposits;
+  // כסף שהוצא על קלפים וקישוטים הוא לא "הפסד בהשקעות" - מחזירים אותו לחישוב הרווח.
+  // (הוא גם לא גדל - כך שמי שמוציא הרבה, פשוט משקיע פחות)
+  const spent = kid.spent || 0;
+  const profit = total + spent - base;
   return {
     cash: kid.cash,
     investedValue,
     total,
     startingCash: kid.startingCash,
     deposits,
+    spent,
     received: base,
-    profit: total - base,
-    profitPct: ((total - base) / base) * 100,
+    profit,
+    profitPct: (profit / base) * 100,
     realizedProfit: kid.transactions.filter((t) => t.side === 'sell').reduce((s, t) => s + (t.profit || 0), 0),
     feesPaid: kid.transactions.reduce((s, t) => s + (t.fee || 0), 0), // סה"כ עמלות ששולמו
     holdings,
@@ -80,6 +85,10 @@ export function valueHistory(kid, prices) {
         cash += x.total; // דמי כיס
         continue;
       }
+      if (x.side === 'spend') {
+        cash -= x.total; // קלפים וקישוטים
+        continue;
+      }
       const sign = x.side === 'buy' ? 1 : -1;
       cash -= sign * x.total;
       qty[x.symbol] = (qty[x.symbol] || 0) + sign * x.quantity;
@@ -93,6 +102,42 @@ export function valueHistory(kid, prices) {
     }
     return { ts: T, value };
   });
+}
+
+// שווי התיק ברגע T, וכמה כסף נכנס (קופה התחלתית + דמי כיס ובונוסים) ויצא (קניות בחנות) עד אז
+export function valueAt(kid, prices, T) {
+  let cash = kid.startingCash;
+  let inflow = kid.startingCash;
+  let outflow = 0;
+  const qty = {};
+  const lastPrice = {};
+  for (const x of kid.transactions) {
+    if (x.ts > T) continue;
+    if (x.side === 'deposit') { cash += x.total; inflow += x.total; continue; }
+    if (x.side === 'spend') { cash -= x.total; outflow += x.total; continue; }
+    const sign = x.side === 'buy' ? 1 : -1;
+    cash -= sign * x.total;
+    qty[x.symbol] = (qty[x.symbol] || 0) + sign * x.quantity;
+    lastPrice[x.symbol] = x.price;
+  }
+  let value = cash;
+  for (const [s, q] of Object.entries(qty)) {
+    if (q <= 1e-12) continue;
+    const hist = prices?.assets?.[s]?.history;
+    value += q * ((hist && priceAt(hist, T)) ?? lastPrice[s] ?? 0);
+  }
+  return { value, inflow, outflow };
+}
+
+// הרווח באחוזים בין T0 ל-T1 (לאליפות השבוע). כסף שנכנס או יצא באמצע לא נחשב רווח או הפסד
+export function periodReturn(kid, prices, T0, T1) {
+  const a = valueAt(kid, prices, T0);
+  const b = valueAt(kid, prices, T1);
+  const added = b.inflow - a.inflow;
+  const removed = b.outflow - a.outflow;
+  const gain = b.value - a.value - added + removed;
+  const base = a.value + added;
+  return base > 0 ? (gain / base) * 100 : 0;
 }
 
 export function computeBadges(kid, portfolio) {

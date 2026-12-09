@@ -3,6 +3,10 @@ import { ASSETS, ASSET_MAP, CATEGORIES, unitOf, quoteOf } from './assets.js';
 import { LESSONS } from './lessons.js';
 import * as store from './store.js';
 import { portfolioOf, valueHistory, computeBadges } from './portfolio.js';
+import {
+  CARDS, CARD_MAP, CARD_BY_NO, RARITIES, RARITY_KEYS, PACKS, COSMETICS, COSMETIC_MAP, SLOTS, MILESTONES, TOTAL_CARDS,
+  cardHtml, lockedHtml, cardBackHtml, bindCards, cardStats, sourceText, cardNo,
+} from './cards.js';
 
 const $app = document.getElementById('app');
 const ui = { marketFilter: { cat: 'all', q: '' }, parentUnlocked: false, parentForm: null };
@@ -78,11 +82,27 @@ function nativeText(a) {
 const bubble = (a, size = '') => (a.logo
   ? `<div class="bubble logo ${size}" style="background:${esc(a.logoBg || '#fff')}" data-emoji="${esc(a.emoji)}"><img src="${esc(a.logo)}" alt="${esc(a.name)}" loading="lazy" decoding="async"></div>`
   : `<div class="bubble ${size}" style="background:${esc(a.color)}1f">${esc(a.emoji)}</div>`);
-const avatarBubble = (kid) => `<div class="bubble" style="background:#f3f2ff">${esc(kid.avatar)}</div>`;
+// קישוטים מהחנות: מסגרת סביב הדמות, כינוי, וכתר לאלוף השבוע
+const frameCls = (kid) => {
+  const f = store.equipped(kid).frame;
+  return f ? `fr fr-${f.slice(2)}` : '';
+};
+const crownMark = (kid) => (store.reigningChampions().includes(kid.id) ? '<span class="crown-mark" title="אלוף השבוע">👑</span>' : '');
+const titleTag = (kid) => {
+  const t = COSMETIC_MAP[store.equipped(kid).title];
+  return t ? `<span class="title-tag">${t.emoji} ${esc(t.name)}</span>` : '';
+};
+const avatarBubble = (kid) => `<div class="bubble ${frameCls(kid)}" style="background:#f3f2ff;border-radius:50%">${esc(kid.avatar)}${crownMark(kid)}</div>`;
+const GEM_COLOR = { common: '#cbd5e1', rare: '#38bdf8', epic: '#c084fc', legend: '#fbbf24' };
 
 document.addEventListener('error', (e) => {
   const img = e.target;
   const box = img?.parentElement;
+  if (img?.tagName === 'IMG' && box?.classList.contains('tc-logo')) {
+    box.classList.add('emoji');
+    box.textContent = box.dataset.emoji;
+    return;
+  }
   if (img?.tagName === 'IMG' && box?.classList.contains('logo')) {
     box.classList.remove('logo');
     box.style.background = '#f3f2ff';
@@ -256,9 +276,11 @@ function sparkline(values) {
 const NAV = [
   ['#/', '🏠', 'הבית שלי', 'home'],
   ['#/market', '🛍️', 'השוק', 'market'],
+  ['#/cards', '🃏', 'קלפים', 'cards'],
   ['#/leaders', '🏆', 'מובילים', 'leaders'],
   ['#/learn', '📚', 'לומדים', 'learn'],
 ];
+const navItems = () => NAV.filter(([, , , key]) => key !== 'cards' || store.cardsEnabled());
 
 function render(active, content, { nav = true } = {}) {
   charts.clear();
@@ -268,12 +290,12 @@ function render(active, content, { nav = true } = {}) {
     <header class="topbar">
       <a href="#/" class="logo">💰 <span class="logo-text">משקיעון</span></a>
       ${kid && nav ? `<div class="top-cash" title="כסף מזומן">💵 ${fmtMoney(kid.cash)}</div>
-      <button class="avatar-btn" id="avatar-btn" aria-label="תפריט">${esc(kid.avatar)}</button>
+      <button class="avatar-btn ${frameCls(kid)}" id="avatar-btn" aria-label="תפריט">${esc(kid.avatar)}</button>
       <button class="logout-btn" id="logout-btn" title="התנתקות">🚪<span> יציאה</span></button>` : ''}
     </header>
     <main class="${nav ? '' : 'no-nav'}">${content}</main>
     ${nav ? `<nav class="bottom-nav">
-      ${NAV.map(([href, ico, label, key]) => `<a href="${href}" class="${active === key ? 'active' : ''}"><span class="ico">${ico}</span>${label}</a>`).join('')}
+      ${navItems().map(([href, ico, label, key]) => `<a href="${href}" class="${active === key ? 'active' : ''}"><span class="ico">${ico}</span>${label}</a>`).join('')}
     </nav>` : ''}`;
   bindMenu();
   document.getElementById('logout-btn')?.addEventListener('click', logout);
@@ -448,9 +470,10 @@ function pageFamily() {
       <h2>🎮 מי משחק עכשיו?</h2>
       ${kidsList.length ? `<div class="profiles mini">${kidsList.map((k) => `
         <button class="profile" data-kid="${esc(k.id)}">
-          <span class="av">${esc(k.avatar)}</span>
+          <span class="av ${frameCls(k)}">${esc(k.avatar)}${crownMark(k)}</span>
           <span class="pname">${esc(k.name)}${k.pin ? ' 🔒' : ''}</span>
           ${store.chestAvailable(k) ? '<span class="chest-dot" title="התיבה היומית מחכה!">🎁</span>' : ''}
+          ${store.incomingTrades(k.id).length ? '<span class="chest-dot trade-dot" title="יש הצעת החלפה!">🤝</span>' : ''}
         </button>`).join('')}</div>`
         : '<div class="empty"><div class="big-emoji">👨‍👩‍👧‍👦</div><p>עוד אין ילדים במשחק.<br>הורה, הוסיפו ילדים באזור ההורים.</p><a class="btn" href="#/parent">🔒 לאזור ההורים</a></div>'}
     </section>`}
@@ -460,6 +483,8 @@ function pageFamily() {
       <h2>🏆 טבלת המובילים</h2>
       ${leaderboardHtml(me?.id)}
     </section>
+
+    ${weeklyHtml()}
 
     <div class="stats">
       <div class="stat"><div class="ico">💰</div><div class="v">${fmtMoney(familyTotal)}</div><div class="l">שווי כל המשפחה</div></div>
@@ -552,6 +577,7 @@ async function pageParent() {
             <div class="title">${esc(k.name)}${k.pin ? ' <span title="יש קוד">🔒</span>' : ''}</div>
             <div class="sub">${fmtMoney(p.total)} · <span class="${dir(p.profitPct)}">${fmtPct(p.profitPct)}</span> · ${p.holdings.length} השקעות · ${k.lessonsDone.length}/${LESSONS.length} שיעורים</div>
             ${p.deposits > 0 ? `<div class="sub">💰 קיבל/ה דמי כיס ובונוסים: ${fmtMoney(p.deposits)} עד עכשיו</div>` : ''}
+            ${store.cardsEnabled() ? `<div class="sub">🃏 ${num(`${store.uniqueCards(k)}/${TOTAL_CARDS}`)} קלפים${p.spent ? ` · 🛍️ הוציא/ה בחנות ${fmtMoney(p.spent)}` : ''}</div>` : ''}
           </div>
           <div class="row-actions">
             <button title="עריכה" data-edit="${esc(k.id)}">✏️</button>
@@ -578,6 +604,15 @@ async function pageParent() {
       <h2>🎁 תיבה יומית</h2>
       <p class="muted">כל ילד פותח תיבה אחת ביום ומקבל פרס לקופה (מ-10 ₪ בתיבת עץ ועד 500 ₪ ומניה במתנה בתיבת יהלום). כמו דמי כיס - נחשב כסף שהתקבל ולא רווח, כך שהמזל לא משנה את טבלת המובילים.</p>
       <label class="check"><input type="checkbox" id="chests-on" ${store.chestsEnabled() ? 'checked' : ''}> התיבה היומית פעילה</label>
+    </section>
+
+    <section class="card" id="cards-settings">
+      <h2>🃏 קלפים, חנות ואלוף השבוע</h2>
+      <p class="muted">אוסף של ${TOTAL_CARDS} קלפים: מקבלים אותם בתיבה היומית, על תגים ושיעורים, קונים חבילות בחנות ומחליפים בין האחים. בחנות יש גם קישוטים (מסגרות, כינויים ורקעים). כסף שמוציאים בחנות לא נחשב הפסד בטבלת המובילים - אבל הוא גם לא מושקע ולא גדל.</p>
+      <label class="check"><input type="checkbox" id="cards-on" ${store.cardsEnabled() ? 'checked' : ''}> קלפים וחנות פעילים</label>
+      <div class="field"><label>👑 פרס לאלוף השבוע (בכל יום ראשון, למי שהרוויח הכי הרבה באחוזים בשבוע)</label>
+        <div class="quick">${[0, 50, 100, 250, 500].map((v) => `<button type="button" data-wp="${v}" class="${v === store.getWeeklyPrize() ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי כסף'}</button>`).join('')}</div>
+        <span class="hint">האלוף מקבל גם כתר בטבלה${store.cardsEnabled() ? ', חבילת זהב והקלף האגדי "גביע האלופים"' : ''}. כמו כל פרס - נחשב כסף שהתקבל ולא רווח.</span></div>
     </section>
 
     <section class="card">
@@ -678,6 +713,16 @@ async function pageParent() {
     store.setChestsEnabled(e.target.checked);
     toast(e.target.checked ? 'התיבה היומית הופעלה 🎁' : 'התיבה היומית כובתה');
   });
+  $app.querySelector('#cards-on').addEventListener('change', (e) => {
+    store.setCardsEnabled(e.target.checked);
+    toast(e.target.checked ? 'הקלפים והחנות הופעלו 🃏' : 'הקלפים והחנות כובו');
+    pageParent();
+  });
+  $app.querySelectorAll('[data-wp]').forEach((b) => b.addEventListener('click', () => {
+    store.setWeeklyPrize(b.dataset.wp);
+    $app.querySelectorAll('[data-wp]').forEach((x) => x.classList.toggle('selected', x === b));
+    toast('הפרס לאלוף השבוע עודכן ✔️');
+  }));
   $app.querySelector('#spreads-on').addEventListener('change', (e) => {
     store.setSpreadsEnabled(e.target.checked);
     toast(e.target.checked ? 'מחירי קנייה ומכירה הופעלו 🏷️' : 'מחיר אחד לקנייה ולמכירה');
@@ -901,6 +946,10 @@ async function pageHome() {
   const kid = store.activeKid();
   const p = portfolioOf(kid, prices);
   const badges = computeBadges(kid, p);
+  // קלפים על תגים, שיעורים ואבני דרך באוסף (כל פרס פעם אחת)
+  const rewards = store.syncRewards(kid.id, badges.filter((b) => b.earned).map((b) => b.id));
+  const packsWaiting = store.unopenedPacks(kid).length;
+  const incoming = store.incomingTrades(kid.id);
   const ranks = rankings();
   const mine = ranks.find((r) => r.kid.id === kid.id);
   const myRank = mine.tied ? `${mine.rank} 🤝` : mine.rank;
@@ -911,16 +960,22 @@ async function pageHome() {
   const recent = [...kid.transactions].filter((t) => t.kind !== 'chestGift').sort((x, y) => y.ts - x.ts).slice(0, 8);
 
   render('home', `
-    <section class="hero">
+    <section class="hero ${esc(store.equipped(kid).theme || '')}">
       <div class="label">${esc(kid.avatar)} השווי של התיק של ${esc(kid.name)}</div>
+      ${titleTag(kid)}
       <div class="big">${fmtMoney(p.total)}</div>
       <div class="pill">${arrow(p.profit)} ${fmtMoney(p.profit, { sign: true })} (${fmtPct(p.profitPct)}) ${p.deposits ? 'רווח מההשקעות' : 'מאז שהתחלתם'}</div>
       ${p.deposits ? `<div class="hero-sub">מתוך ${fmtMoney(p.received)} שקיבלתם (${fmtMoney(p.startingCash)} בהתחלה + ${fmtMoney(p.deposits)} דמי כיס ובונוסים)</div>` : ''}
+      ${p.spent ? `<div class="hero-sub">🛍️ הוצאתם בחנות ${fmtMoney(p.spent)}. זה לא הפסד בהשקעות - אבל הכסף הזה כבר לא גדל.</div>` : ''}
       <div class="mood">${moodFor(p, p.holdings.length > 0)}</div>
     </section>
     ${store.getAllowance() > 0 ? `<div class="notice allowance"><span class="ico">💰</span><span>בכל יום נכנסים לקופה <strong>${fmtMoney(store.getAllowance())}</strong> דמי כיס. לחסוך במזומן או להשקיע? אתם מחליטים!</span></div>` : ''}
 
     ${chestCardHtml(kid)}
+    ${incoming.length ? `<a class="notice allowance" href="#/trade"><span class="ico">🤝</span><span><strong>${incoming.length === 1 ? `${esc(store.kidById(incoming[0].from)?.name || '')} מציע/ה לכם החלפה!` : `יש לכם ${incoming.length} הצעות החלפה!`}</strong> לחצו כדי לראות ←</span></a>` : ''}
+    ${store.cardsEnabled() ? `<a class="notice ${packsWaiting ? 'allowance' : 'info'}" href="${packsWaiting ? '#/packs' : '#/cards'}"><span class="ico">${packsWaiting ? '📦' : '🃏'}</span><span>${packsWaiting
+      ? `<strong>${packsWaiting === 1 ? 'יש לכם חבילת קלפים סגורה!' : `יש לכם ${packsWaiting} חבילות קלפים סגורות!`}</strong> לחצו כדי לפתוח ←`
+      : `האוסף שלי: <strong>${num(`${store.uniqueCards(kid)}/${TOTAL_CARDS}`)}</strong> קלפים ←`}</span></a>` : ''}
 
     <div class="stats">
       <div class="stat"><div class="ico">💵</div><div class="v">${fmtMoney(p.cash)}</div><div class="l">מזומן</div></div>
@@ -967,11 +1022,26 @@ async function pageHome() {
     <section class="card">
       <h2>🧾 מה עשיתי לאחרונה</h2>
       <div class="list">${recent.map((t) => {
+        if (t.side === 'spend') {
+          const [ico, title] = {
+            pack: ['🛍️', `קניתי ${esc(t.label || 'חבילת קלפים')}`],
+            item: ['🛍️', `קניתי בחנות: ${esc(t.label || '')}`],
+            trade: ['🤝', esc(t.label || 'החלפה')],
+          }[t.kind] || ['🛍️', 'קנייה בחנות'];
+          return `<div class="row">
+            <div class="bubble" style="background:#ede9fe">${ico}</div>
+            <div class="grow"><div class="title">${title}</div><div class="sub">${fmtWhen(t.ts)}</div></div>
+            <div class="end"><span class="chg down">${fmtMoney(-t.total)}</span></div>
+          </div>`;
+        }
         if (t.side === 'deposit') {
           const [ico, title] = {
             lesson: ['🎓', `בונוס על שיעור${t.label ? `: ${esc(t.label)}` : ''}`],
             allLessons: ['🏆', 'בונוס: סיימתי את כל השיעורים!'],
             chest: ['🎁', `תיבה יומית: ${esc(t.label || '')}`],
+            cardSale: ['🃏', `מכרתי קלף כפול: ${esc(t.label || '')}`],
+            trade: ['🤝', esc(t.label || 'החלפה')],
+            weekly: ['👑', 'פרס: אלוף השבוע!'],
           }[t.kind] || ['💰', 'קיבלתי דמי כיס'];
           return `<div class="row">
             <div class="bubble" style="background:var(--yellow-soft)">${ico}</div>
@@ -1019,6 +1089,26 @@ async function pageHome() {
       confirm: 'יופי! 🎉',
     });
   }
+
+  // אלוף השבוע!
+  const champ = kid.pendingChampion;
+  if (champ) {
+    store.clearChampionNotice(kid.id);
+    confetti(['👑', '🏆', '🎉', '⭐', '💰']);
+    chime([523, 659, 784, 1047, 1319], 0.1);
+    const extras = [champ.prize ? fmtMoney(champ.prize) : '', store.cardsEnabled() ? 'חבילת זהב והקלף האגדי "גביע האלופים"' : '', 'כתר ליד השם'].filter(Boolean);
+    const open = await modal({
+      emoji: '👑',
+      title: champ.shared ? 'אתם אלופי השבוע (בתיקו)!' : 'אתם אלופי השבוע!',
+      text: `בשבוע שעבר הרווחתם ${fmtPct(champ.pct)} - הכי הרבה במשפחה. הפרס: ${extras.join(', ')}. הכתר נשאר אצלכם עד ההכרזה הבאה ביום ראשון.`,
+      confirm: store.cardsEnabled() ? 'לפתוח את הפרס! 📦' : 'יששש! 🎉',
+      cancel: store.cardsEnabled() ? 'אחר כך' : undefined,
+    });
+    if (open && store.cardsEnabled()) return go('#/packs');
+  }
+
+  // קלפים חדשים על תגים ושיעורים
+  if (rewards.length && await rewardsModal(rewards)) return go('#/packs');
 
   // בונוס על שיעורים שהושלמו לפני שהיה בונוס (פעם אחת)
   const bonus = kid.pendingBonus;
@@ -1091,7 +1181,7 @@ function chestCardHtml(kid) {
       </a>`;
   }
   const r = kid.lastChestResult;
-  const got = r ? `קיבלתם היום ${CHEST_TIERS_UI(r.tier)}: ${fmtMoney(r.cash)}${r.gift ? ` + ${esc(ASSET_MAP[r.gift.symbol]?.name || '')} במתנה` : ''}.` : '';
+  const got = r ? `קיבלתם היום ${CHEST_TIERS_UI(r.tier)}: ${fmtMoney(r.cash)}${r.gift ? ` + ${esc(ASSET_MAP[r.gift.symbol]?.name || '')} במתנה` : ''}${r.card ? ' + קלף 🃏' : ''}.` : '';
   return `
     <div class="chest-card">
       <div class="mini-chest opened" style="${tierStyle(r?.tier || 0)}">${chestSvg()}</div>
@@ -1261,10 +1351,11 @@ function pageChest() {
         <div class="reward-cash">+${fmtMoney(r.cash)}</div>
         <div class="muted">נכנסו לקופה</div>
         ${gift ? `<div class="reward-gift">${bubble(gift)}<div><strong>מניה במתנה!</strong><br>${esc(gift.name)} בשווי ${fmtMoney(r.gift.value)}</div></div>` : ''}
+        ${r.card ? '<div class="reward-gift"><div class="bubble" style="background:#ede9fe">🃏</div><div><strong>וגם קלף!</strong><br>הוא מחכה לכם בחבילות</div></div>' : ''}
         ${r.streak > 1 ? `<div class="streak big">🔥 רצף של ${r.streak} ימים!</div>` : '<div class="muted" style="font-size:14px">תחזרו מחר כדי להתחיל רצף 🔥</div>'}
         <div class="reward-actions">
           ${gift ? `<a class="btn ghost small" href="#/asset/${encodeURIComponent(gift.symbol)}">לדף של ${esc(gift.name)} ←</a>` : ''}
-          <a class="btn small" href="#/">יופי! 🎉</a>
+          ${r.card ? '<a class="btn small" href="#/packs">לפתוח את הקלף 🃏</a>' : '<a class="btn small" href="#/">יופי! 🎉</a>'}
         </div>
       </div>`;
     $app.querySelector('.reward-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1618,8 +1709,9 @@ function leaderboardHtml(meId) {
     const [cls, medal] = look[r.rank] || ['third', r.rank];
     return `
     <div class="place ${cls}">
-      <div class="av">${esc(r.kid.avatar)}</div>
+      <div class="av ${frameCls(r.kid)}">${esc(r.kid.avatar)}${crownMark(r.kid)}</div>
       <div class="pname">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}</div>
+      ${titleTag(r.kid)}
       <span class="chg ${dir(r.p.profitPct)}" style="font-size:16px">${fmtPct(r.p.profitPct)}</span>
       <div class="muted" style="font-size:13px">${fmtMoney(r.p.total)}</div>
       ${r.tied ? '<span class="tie-tag">🤝 תיקו</span>' : ''}
@@ -1630,7 +1722,7 @@ function leaderboardHtml(meId) {
     <div class="row ${r.me ? 'me' : ''}">
       <div class="rank">${r.rank}</div>
       ${avatarBubble(r.kid)}
-      <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}${r.tied ? ' <span class="tie-tag">🤝 תיקו</span>' : ''}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
+      <div class="grow"><div class="title">${esc(r.kid.name)}${r.me ? ' (אני)' : ''}${r.tied ? ' <span class="tie-tag">🤝 תיקו</span>' : ''} ${titleTag(r.kid)}</div><div class="sub">${r.p.holdings.length} השקעות · ${fmtMoney(r.p.total)}</div></div>
       <div class="end"><span class="chg ${dir(r.p.profitPct)}">${fmtPct(r.p.profitPct)}</span></div>
     </div>`;
   const topTied = rows.filter((r) => r.rank === 1).length;
@@ -1648,6 +1740,7 @@ function pageLeaders() {
   render('leaders', `
     <div class="page-head"><h1>🏆 טבלת המובילים</h1><p class="muted">מי הרוויח הכי הרבה באחוזים? ככה זה הוגן גם כשהתחלתם עם סכומים שונים.</p></div>
     <section class="card">${leaderboardHtml(store.activeKid().id)}</section>
+    ${weeklyHtml(store.activeKid().id)}
     <div class="notice info"><span class="ico">💡</span><span>הטבלה מתעדכנת עם כל עדכון מחירים. בעולם האמיתי מה שחשוב זה איך מתנהלים לאורך זמן, לא ביום אחד.</span></div>
     ${updateNote()}
   `);
@@ -1730,6 +1823,8 @@ function pageLesson(id) {
       for (const nb of after.filter((x) => x.earned && !before.includes(x.id))) {
         await modal({ emoji: nb.emoji, title: `תג חדש: ${esc(nb.name)}!`, text: esc(nb.desc), confirm: 'איזה כיף! 🎉' });
       }
+      const got = store.syncRewards(kid.id, after.filter((x) => x.earned).map((x) => x.id));
+      if (got.length && await rewardsModal(got)) go('#/packs');
     } else {
       b.classList.remove('wrong');
       void b.offsetWidth;
@@ -1737,6 +1832,561 @@ function pageLesson(id) {
       out.innerHTML = '<span class="down">לא בדיוק... קראו שוב ונסו תשובה אחרת 💪</span>';
     }
   }));
+}
+
+// ================= קלפים =================
+// הודעה על קלפים/חבילות שהתקבלו (תגים, שיעורים, אבני דרך). מחזירה true אם רוצים לפתוח עכשיו
+async function rewardsModal(got) {
+  const kid = store.activeKid();
+  const names = Object.fromEntries(computeBadges(kid, portfolioOf(kid, prices)).map((b) => [b.id, `${b.emoji} ${b.name}`]));
+  const lines = got.map((g) => {
+    if (g.kind === 'lesson') return `🎓 הקלף "${esc(CARD_MAP[g.cardId].name)}" על שיעור שסיימתם`;
+    if (g.kind === 'owl') return `🦉 הקלף האגדי "${esc(CARD_MAP[g.cardId].name)}" - על כל השיעורים!`;
+    if (g.kind === 'badge') return `🏅 קלף הישג על התג "${esc(names[g.badge] || '')}"`;
+    return `🃏 ${g.at} קלפים שונים באוסף! קיבלתם ${esc(g.text)}`;
+  });
+  const shown = lines.length > 6 ? [...lines.slice(0, 5), `ועוד ${lines.length - 5}...`] : lines;
+  confetti(['🃏', '✨', '🎉', '⭐']);
+  return modal({
+    emoji: '🃏',
+    title: lines.length === 1 ? 'קיבלתם פרס חדש!' : `קיבלתם ${lines.length} פרסים חדשים!`,
+    text: shown.join('<br>'),
+    confirm: 'לפתוח עכשיו! 📦',
+    cancel: 'אחר כך',
+  });
+}
+
+// אלוף השבוע + הדירוג של השבוע הנוכחי (בלוח המשפחה ובדף המובילים)
+function weeklyHtml(meId) {
+  if (store.kids().length < 2) return '';
+  const last = store.champions()[0];
+  const champs = store.reigningChampions().map((id) => store.kidById(id)).filter(Boolean);
+  const rows = store.weekStandings(prices);
+  const prize = [
+    store.getWeeklyPrize() ? fmtMoney(store.getWeeklyPrize()) : '',
+    store.cardsEnabled() ? 'חבילת זהב, הקלף האגדי "גביע האלופים"' : '',
+    'כתר 👑 ליד השם',
+  ].filter(Boolean).join(', ');
+  return `
+    <section class="champ-card">
+      <h2>👑 אלוף השבוע</h2>
+      ${champs.length ? champs.map((k) => `
+        <div class="champ-who">
+          <div class="av ${frameCls(k)}">${esc(k.avatar)}</div>
+          <div><div class="nm">${esc(k.name)}${k.id === meId ? ' (אני)' : ''}</div><div>התשואה בשבוע שעבר: <strong>${fmtPct(last.pct)}</strong></div></div>
+        </div>`).join('') : '<p>עוד אין אלוף. ההכרזה הבאה ביום ראשון בבוקר!</p>'}
+      <strong>⏳ השבוע עד עכשיו:</strong>
+      <div class="week-list">${rows.map((r) => `
+        <div class="week-row"><span class="rk">${r.rank}</span><span class="av">${esc(r.kid.avatar)}</span>
+          <span class="grow">${esc(r.kid.name)}${r.kid.id === meId ? ' (אני)' : ''}</span><span class="chg ${dir(r.pct)}">${fmtPct(r.pct)}</span></div>`).join('')}</div>
+      <p style="font-size:14px">בכל יום ראשון בבוקר מוכרז מי שהרוויח הכי הרבה באחוזים בשבוע (בלי דמי כיס ובונוסים). הפרס: ${prize}.</p>
+    </section>`;
+}
+
+const statsOf = (card) => cardStats(card, longHistory);
+const cardsOffPage = () => render('cards', `
+  <section class="card empty"><div class="big-emoji">🃏</div><h2>הקלפים כבויים</h2><p class="muted">ההורה יכול להפעיל אותם באזור ההורים.</p><a class="btn" href="#/">לבית שלי</a></section>`);
+
+const CARD_FILTERS = [['all', '✨ הכל'], ['mine', '✅ יש לי'], ['missing', '❓ חסרים'], ['legend', '🟡 אגדי'], ['epic', '🟣 אפי'], ['rare', '🔵 נדיר'], ['common', '⚪ רגיל']];
+
+async function pageCards() {
+  if (!store.cardsEnabled()) return cardsOffPage();
+  const kid = store.activeKid();
+  await loadLongHistory();
+  ui.cardFilter ||= 'all';
+  const uniq = store.uniqueCards(kid);
+  const packs = store.unopenedPacks(kid).length;
+  const incoming = store.incomingTrades(kid.id).length;
+  const next = MILESTONES.find((m) => m.at > uniq);
+  const groups = [
+    ['🌟 מושגים', (c) => c.kind === 'concept'],
+    ...Object.entries(CATEGORIES).map(([k, c]) => [`${c.emoji} ${c.name}`, (card) => card.kind === 'asset' && card.asset.category === k]),
+  ];
+
+  render('cards', `
+    <section class="collection-head">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1>🃏 האוסף שלי</h1><strong style="font-size:24px">${num(`${uniq}/${TOTAL_CARDS}`)}</strong></div>
+      <div class="bar"><div style="width:${(uniq / TOTAL_CARDS) * 100}%"></div></div>
+      ${next ? `<div style="font-size:14px">🎯 עוד ${num(next.at - uniq)} קלפים שונים ← ${esc(next.text)}</div>` : '<div style="font-size:14px">🏆 אספתם את כל הקלפים!</div>'}
+      <div class="row-btns">
+        <a class="btn small ${packs ? 'hot' : ''}" href="#/packs">📦 חבילות${packs ? `<span class="dot-count">${packs}</span>` : ''}</a>
+        <a class="btn small" href="#/shop">🛍️ חנות</a>
+        <a class="btn small" href="#/trade">🤝 החלפות${incoming ? `<span class="dot-count">${incoming}</span>` : ''}</a>
+      </div>
+    </section>
+    <div class="stat-legend"><span><b>כוח</b> = כמה שווים היום ${num('100 ₪')} שהושקעו לפני 5 שנים</span><span><b>⚡</b> צמיחה</span><span><b>🛡️</b> יציבות</span><span><b>🎲</b> סיכון (1-10)</span></div>
+    <div class="chips">${CARD_FILTERS.map(([k, l]) => `<button class="chip ${ui.cardFilter === k ? 'active' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+    <div id="cgrid"></div>
+  `);
+
+  const draw = () => {
+    const f = ui.cardFilter;
+    const ok = (c) => {
+      const n = store.cardCount(kid, c.id);
+      if (f === 'mine') return n > 0;
+      if (f === 'missing') return n === 0;
+      if (RARITIES[f]) return c.rarity === f;
+      return true;
+    };
+    const html = groups.map(([title, inGroup]) => {
+      const list = CARDS.filter((c) => inGroup(c) && ok(c));
+      if (!list.length) return '';
+      const have = list.filter((c) => store.cardCount(kid, c.id)).length;
+      return `
+        <section class="market-section">
+          <h2 class="section-title">${title} <span class="muted" style="font-size:15px">${num(`${have}/${list.length}`)}</span></h2>
+          <div class="card-grid">${list.map((c) => {
+            const n = store.cardCount(kid, c.id);
+            return `<a href="#/card/${c.no}" title="${esc(c.name)}">${n ? cardHtml(c, statsOf(c), { mini: true, count: n }) : lockedHtml(c)}</a>`;
+          }).join('')}</div>
+        </section>`;
+    }).join('');
+    $app.querySelector('#cgrid').innerHTML = html || '<div class="empty muted">אין קלפים כאן עדיין</div>';
+  };
+  draw();
+  $app.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => {
+    ui.cardFilter = b.dataset.f;
+    $app.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('active', x === b));
+    draw();
+  }));
+}
+
+async function pageCard(no) {
+  const card = CARD_BY_NO[Number(no)];
+  if (!card) return go('#/cards');
+  await loadLongHistory();
+  const kid = store.activeKid();
+  const n = store.cardCount(kid, card.id);
+  const others = store.kids().filter((k) => k.id !== kid.id);
+  const owners = others.filter((k) => store.cardCount(k, card.id) > 0);
+  const src = sourceText(card);
+  const r = RARITIES[card.rarity];
+
+  render('cards', `
+    <a class="back" href="#/cards">→ לאוסף</a>
+    <div class="card-page">
+      <div class="card-stage">${n ? cardHtml(card, statsOf(card), { interactive: true }) : lockedHtml(card, { mini: false })}</div>
+      ${n ? '<div class="hint">👆 לחצו על הקלף כדי להפוך אותו</div>' : ''}
+      <section class="card" style="width:100%">
+        <h2>${card.emoji} ${esc(card.name)} <span class="muted" style="font-size:15px">${num(`#${cardNo(card)}/${TOTAL_CARDS}`)}</span></h2>
+        <p><span class="tchip" style="--gem:${GEM_COLOR[card.rarity]}">${'◆'.repeat(r.gems)} ${r.name}</span></p>
+        <p class="muted">${src.ico} איך משיגים: ${esc(src.text)}</p>
+        <p>${n ? `✅ יש לכם ${n === 1 ? 'קלף אחד' : `${num(n)} קלפים`}` : '❓ עוד אין לכם את הקלף הזה'}</p>
+        ${owners.length ? `<div class="owners">${owners.map((k) => `<span>${esc(k.avatar)} ${esc(k.name)}${store.cardCount(k, card.id) > 1 ? ` ${num(`×${store.cardCount(k, card.id)}`)}` : ''}</span>`).join('')}</div>` : ''}
+        <div class="card-actions">
+          ${n > 1 ? `<button class="btn" id="sell">💰 למכור קלף כפול ב־${fmtMoney(r.sell)}</button>` : ''}
+          ${n && others.length ? `<a class="btn ghost" href="#/trade/new/give-${card.no}">🤝 להציע בהחלפה</a>` : ''}
+          ${!n && owners.length ? `<a class="btn" href="#/trade/new/want-${card.no}">🤝 לבקש בהחלפה</a>` : ''}
+          ${!n && src.lesson ? `<a class="btn" href="#/lesson/${src.lesson}">🎓 לשיעור</a>` : ''}
+          ${card.kind === 'asset' ? `<a class="btn ghost" href="#/asset/${encodeURIComponent(card.id)}">📈 ל${esc(card.name)} בשוק</a>` : ''}
+        </div>
+      </section>
+    </div>`);
+  bindCards($app);
+  $app.querySelector('#sell')?.addEventListener('click', async () => {
+    if (!await modal({ emoji: '💰', title: `למכור "${esc(card.name)}" כפול?`, text: `תקבלו ${fmtMoney(r.sell)} לקופה, ועדיין יישאר לכם קלף אחד לפחות. אפשר גם להחליף אותו עם האחים!`, confirm: 'למכור', cancel: 'ביטול' })) return;
+    try {
+      store.sellCard(kid.id, card.id);
+      toast(`נמכר! +${nf(0, 0).format(r.sell)} ₪ 💰`);
+      pageCard(no);
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
+}
+
+// ---------- חנות ----------
+const oddsHtml = (odds) => RARITY_KEYS.map((k, i) => (odds[i] ? `<span><i style="background:${GEM_COLOR[k]}"></i>${RARITIES[k].name} ${num(`${odds[i]}%`)}</span>` : '')).join('');
+const packArt = (def, { small = false, id = '', label } = {}) => `
+  <div class="pack ${def.look} ${small ? 'small' : ''}" ${id ? `data-pack="${esc(id)}" role="button" tabindex="0"` : ''}>
+    <div class="p-top"></div><div class="p-emoji">${def.emoji}</div><div class="p-name">${esc(label || def.name)}</div>
+    <div class="p-sub">${def.size === 1 ? 'קלף אחד' : `${def.size} קלפים`}</div><div class="p-brand">משקיעון · סדרה 1</div>
+  </div>`;
+
+async function pageShop() {
+  if (!store.cardsEnabled()) return cardsOffPage();
+  const kid = store.activeKid();
+  const tab = ui.shopTab || 'packs';
+  const eq = store.equipped(kid);
+
+  const itemHtml = (it) => {
+    const owned = store.ownsItem(kid, it.id);
+    const on = eq[it.slot] === it.id;
+    const preview = it.slot === 'frame'
+      ? `<div class="preview-av ${`fr fr-${it.id.slice(2)}`}">${esc(kid.avatar)}</div>`
+      : it.slot === 'title' ? `<div style="min-height:64px;display:grid;place-items:center"><span class="title-tag">${it.emoji} ${esc(it.name)}</span></div>`
+        : `<div class="theme-swatch ${it.id}"></div>`;
+    const action = owned
+      ? (on ? `<button class="btn small ghost" data-unequip="${it.slot}">✓ בשימוש</button>` : `<button class="btn small" data-equip="${it.id}">להשתמש</button>`)
+      : it.prize ? `<div class="p">🏆 ${esc(it.prize)}</div>`
+        : `<button class="btn small" data-buy-item="${it.id}" ${kid.cash < it.price ? 'disabled' : ''}>${fmtMoney(it.price)}</button>`;
+    return `<div class="item ${on ? 'on' : ''}">${preview}<div class="t">${it.slot === 'title' ? '' : `${it.emoji} `}${esc(it.name)}</div>${action}</div>`;
+  };
+
+  render('cards', `
+    <a class="back" href="#/cards">→ לאוסף</a>
+    <div class="page-head"><h1>🛍️ החנות</h1><p class="muted">יש לכם ${fmtMoney(kid.cash)} בקופה</p></div>
+    <div class="shop-tabs"><button data-tab="packs" class="${tab === 'packs' ? 'active' : ''}">📦 חבילות קלפים</button><button data-tab="items" class="${tab === 'items' ? 'active' : ''}">✨ קישוטים</button></div>
+    <div class="notice warn"><span class="ico">💡</span><span>כסף שמוציאים בחנות לא נחשב הפסד בטבלת המובילים - אבל הוא גם לא מושקע ולא גדל. כדאי לחשוב לפני שקונים!</span></div>
+    ${tab === 'packs' ? `
+      ${['basic', 'gold'].map((type) => {
+        const d = PACKS[type];
+        return `<section class="card pack-offer">
+          ${packArt(d, { small: true })}
+          <div class="info">
+            <h2>${d.name}</h2><p class="muted">${esc(d.desc)}</p>
+            <div class="odds">${oddsHtml(d.odds)}</div>
+            ${d.last ? `<div class="odds"><strong>הקלף האחרון:</strong> ${oddsHtml(d.last)}</div>` : ''}
+            <div class="price">${fmtMoney(d.price)}</div>
+            <button class="btn small" data-buy-pack="${type}" ${kid.cash < d.price ? 'disabled' : ''}>לקנות 🛒</button>
+          </div>
+        </section>`;
+      }).join('')}
+      <div class="notice info"><span class="ico">🎁</span><span><strong>קלפים בחינם:</strong> בתיבה היומית, על כל תג חדש, על כל שיעור שמסיימים, על אבני דרך באוסף - ולאלוף השבוע.</span></div>`
+    : Object.entries(SLOTS).map(([slot, title]) => `
+      <section class="card"><h2>${title}</h2><div class="items-grid">${COSMETICS.filter((c) => c.slot === slot).map(itemHtml).join('')}</div></section>`).join('')}
+  `);
+
+  $app.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.shopTab = b.dataset.tab; pageShop(); }));
+  $app.querySelectorAll('[data-buy-pack]').forEach((b) => b.addEventListener('click', async () => {
+    const d = PACKS[b.dataset.buyPack];
+    if (!await modal({ emoji: d.emoji, title: `לקנות ${d.name}?`, text: `המחיר: ${fmtMoney(d.price)}. יישארו לכם ${fmtMoney(kid.cash - d.price)} בקופה.`, confirm: 'לקנות!', cancel: 'ביטול' })) return;
+    try {
+      const pack = store.buyPack(kid.id, b.dataset.buyPack);
+      ui.openPackId = pack.id;
+      go('#/packs');
+    } catch (ex) {
+      toast(ex.message);
+    }
+  }));
+  $app.querySelectorAll('[data-buy-item]').forEach((b) => b.addEventListener('click', async () => {
+    const it = COSMETIC_MAP[b.dataset.buyItem];
+    if (!await modal({ emoji: it.emoji, title: `לקנות "${esc(it.name)}"?`, text: `המחיר: ${fmtMoney(it.price)}. זה קישוט בלבד - הוא לא משנה את התחרות.`, confirm: 'לקנות!', cancel: 'ביטול' })) return;
+    try {
+      store.buyItem(kid.id, it.id);
+      confetti(['✨', '🎉', it.emoji]);
+      toast(`${it.name} - שלכם! ✨`);
+      pageShop();
+    } catch (ex) {
+      toast(ex.message);
+    }
+  }));
+  $app.querySelectorAll('[data-equip]').forEach((b) => b.addEventListener('click', () => {
+    store.equipItem(kid.id, COSMETIC_MAP[b.dataset.equip].slot, b.dataset.equip);
+    pageShop();
+  }));
+  $app.querySelectorAll('[data-unequip]').forEach((b) => b.addEventListener('click', () => {
+    store.equipItem(kid.id, b.dataset.unequip, null);
+    pageShop();
+  }));
+}
+
+// ---------- פתיחת חבילות ----------
+const RARITY_FX = {
+  common: { color: '#e2e8f0', notes: [523, 659] },
+  rare: { color: '#38bdf8', notes: [523, 659, 784] },
+  epic: { color: '#c084fc', notes: [523, 659, 784, 1047] },
+  legend: { color: '#fbbf24', notes: [392, 523, 659, 784, 1047, 1319] },
+};
+const packLabel = (pk) => (pk.cards?.length ? (pk.type === 'lesson' ? `קלף: ${CARD_MAP[pk.cards[0]]?.name || ''}` : 'קלף אגדי מיוחד!') : null);
+
+async function pagePacks() {
+  if (!store.cardsEnabled()) return cardsOffPage();
+  const kid = store.activeKid();
+  await loadLongHistory();
+  if (!store.unopenedPacks(kid).length) {
+    render('cards', `
+      <a class="back" href="#/cards">→ לאוסף</a>
+      <section class="card empty"><div class="big-emoji">📦</div><h2>אין חבילות סגורות</h2>
+        <p class="muted">חבילות מקבלים בתיבה היומית, על תגים ושיעורים, או קונים בחנות.</p>
+        <div style="display:flex;gap:10px"><a class="btn" href="#/shop">🛍️ לחנות</a><a class="btn ghost" href="#/cards">🃏 לאוסף</a></div></section>`);
+    return;
+  }
+  const muted = prefs.get('mute') === '1';
+  render('cards', `
+    <div class="chest-top"><a class="back" href="#/cards">→ לאוסף</a><button class="link" id="mute">${muted ? '🔇 בלי צליל' : '🔊 עם צליל'}</button></div>
+    <div class="open-stage" id="stage">
+      <div class="stage-rays"></div><div class="burst" id="burst"></div>
+      <div class="counter" id="counter"></div>
+      <div class="rarity-label" id="rlabel"></div>
+      <div id="slot"></div>
+      <div class="open-hint" id="hint"></div>
+      <div class="actions" id="actions"></div>
+    </div>
+    <section class="card" id="shelf-card" hidden><h2>📦 עוד חבילות</h2><div class="pack-shelf" id="shelf"></div></section>
+  `);
+  $app.querySelector('#mute').addEventListener('click', (e) => {
+    const m = prefs.get('mute') === '1';
+    prefs.set('mute', m ? '0' : '1');
+    e.target.textContent = m ? '🔊 עם צליל' : '🔇 בלי צליל';
+  });
+
+  const $ = (sel) => $app.querySelector(sel);
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let mode = 'pack';
+  let busy = false;
+  let current = null;
+  let results = [];
+  let idx = 0;
+
+  const showShelf = () => {
+    const rest = store.unopenedPacks(kid).filter((p) => p.id !== current?.id);
+    $('#shelf-card').hidden = !rest.length || mode !== 'pack';
+    $('#shelf').innerHTML = rest.map((pk) => packArt(PACKS[pk.type] || PACKS.basic, { small: true, id: pk.id, label: packLabel(pk) })).join('');
+    $app.querySelectorAll('#shelf [data-pack]').forEach((el) => el.addEventListener('click', () => {
+      if (busy) return;
+      showPack(store.unopenedPacks(kid).find((p) => p.id === el.dataset.pack));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+  };
+
+  const showPack = (pk) => {
+    mode = 'pack';
+    current = pk;
+    $('#slot').innerHTML = packArt(PACKS[pk.type] || PACKS.basic, { label: packLabel(pk) });
+    $('#rlabel').textContent = '';
+    $('#counter').textContent = '';
+    $('#actions').innerHTML = '';
+    $('#hint').textContent = 'לחצו על החבילה כדי לפתוח! 👆';
+    showShelf();
+  };
+
+  const showBack = () => {
+    mode = 'back';
+    $('#counter').innerHTML = num(`${idx + 1}/${results.length}`);
+    $('#rlabel').textContent = '';
+    $('#slot').innerHTML = `<div class="reveal">${cardBackHtml()}</div>`;
+    $('#hint').textContent = 'לחצו כדי להפוך! 👆';
+  };
+
+  const reveal = async () => {
+    mode = 'front';
+    const { id, isNew } = results[idx];
+    const card = CARD_MAP[id];
+    const fx = RARITY_FX[card.rarity];
+    $('#slot .tc')?.classList.add('flip-out');
+    beep(300, { dur: 0.08 });
+    await sleep(220);
+    $('#slot').innerHTML = `<div class="reveal">${cardHtml(card, statsOf(card), { isNew, extraClass: 'flip-in' })}</div>`;
+    const burst = $('#burst');
+    burst.style.setProperty('--burst', fx.color);
+    $('#stage').style.setProperty('--burst', fx.color);
+    burst.classList.remove('go');
+    void burst.offsetWidth;
+    burst.classList.add('go');
+    $('#rlabel').textContent = `${'◆'.repeat(RARITIES[card.rarity].gems)} ${RARITIES[card.rarity].name}${isNew ? ' · חדש!' : ''}`;
+    chime(fx.notes, 0.08);
+    if (card.rarity === 'legend') confetti(['🌟', '✨', '👑', '💛']);
+    else if (card.rarity === 'epic') confetti(['💜', '✨', '⭐']);
+    $('#hint').textContent = idx < results.length - 1 ? 'לחצו לקלף הבא 👆' : 'לחצו לסיכום 👆';
+  };
+
+  const summary = () => {
+    mode = 'summary';
+    $('#counter').textContent = '';
+    $('#rlabel').textContent = 'מה קיבלתם:';
+    $('#hint').textContent = '';
+    $('#slot').innerHTML = `<div class="pack-summary">${results.map(({ id, isNew }) => {
+      const c = CARD_MAP[id];
+      return `<a href="#/card/${c.no}">${cardHtml(c, statsOf(c), { mini: true, isNew })}</a>`;
+    }).join('')}</div>`;
+    // אבני דרך באוסף (למשל 10 קלפים שונים) נותנות חבילה נוספת
+    const got = store.syncRewards(kid.id, computeBadges(kid, portfolioOf(kid, prices)).filter((b) => b.earned).map((b) => b.id));
+    for (const g of got) if (g.kind === 'milestone') toast(`🎉 ${g.at} קלפים שונים! קיבלתם ${g.text}`);
+    const left = store.unopenedPacks(kid).length;
+    $('#actions').innerHTML = `${left ? `<button class="btn" id="next-pack">📦 לפתוח עוד (${num(left)})</button>` : ''}<a class="btn ghost" href="#/cards">🃏 לאוסף</a>`;
+    $('#next-pack')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showPack(store.unopenedPacks(kid)[0]);
+    });
+  };
+
+  $('#stage').addEventListener('click', async (e) => {
+    if (busy || e.target.closest('a, button')) return;
+    busy = true;
+    try {
+      if (mode === 'pack' && e.target.closest('#slot .pack')) {
+        const el = $('#slot .pack');
+        el.classList.add('shake');
+        beep(330, { dur: 0.1 });
+        await sleep(450);
+        results = store.openPack(kid.id, current.id);
+        el.classList.add('torn');
+        chime([392, 523, 659], 0.07);
+        $('#hint').textContent = '';
+        $('#shelf-card').hidden = true;
+        await sleep(900);
+        idx = 0;
+        showBack();
+      } else if (mode === 'back') {
+        await reveal();
+      } else if (mode === 'front') {
+        idx++;
+        if (idx < results.length) showBack(); else summary();
+      }
+    } catch (ex) {
+      toast(ex.message);
+    } finally {
+      busy = false;
+    }
+  });
+
+  const packs = store.unopenedPacks(kid);
+  showPack(packs.find((p) => p.id === ui.openPackId) || packs[0]);
+  ui.openPackId = null;
+}
+
+// ---------- החלפות ----------
+const cardChip = (id, extra = '') => {
+  const c = CARD_MAP[id];
+  return `<a class="tchip" href="#/card/${c.no}" style="--gem:${GEM_COLOR[c.rarity]}">${c.emoji} <span class="nm">${esc(c.name)}</span>${extra}</a>`;
+};
+const sideChips = (side) => {
+  const parts = Object.entries(side.cards).map(([id, n]) => cardChip(id, n > 1 ? ` <span class="cnt">${num(`×${n}`)}</span>` : ''));
+  if (side.cash) parts.push(`<span class="tchip" style="--gem:#86efac">💵 ${fmtMoney(side.cash)}</span>`);
+  return parts.length ? `<div class="trade-chips">${parts.join('')}</div>` : '<span class="muted">כלום (מתנה! 🎁)</span>';
+};
+
+async function pageTrade() {
+  if (!store.cardsEnabled()) return cardsOffPage();
+  const kid = store.activeKid();
+  const all = store.tradesFor(kid.id);
+  const incoming = all.filter((t) => t.to === kid.id && t.status === 'pending');
+  const outgoing = all.filter((t) => t.from === kid.id && t.status === 'pending');
+  const history = all.filter((t) => t.status !== 'pending').slice(0, 10);
+  const others = store.kids().filter((k) => k.id !== kid.id);
+  const STATUS = { accepted: 'בוצעה ✅', declined: 'נדחתה', cancelled: 'בוטלה', failed: 'לא בוצעה' };
+
+  const tradeCard = (t, inbound) => {
+    const other = store.kidById(inbound ? t.from : t.to);
+    if (!other) return '';
+    const iGet = inbound ? t.give : t.want;
+    const iGive = inbound ? t.want : t.give;
+    return `
+      <section class="card trade-card">
+        <div class="card-head"><h2>${esc(other.avatar)} ${inbound ? `הצעה מ־${esc(other.name)}` : `הצעה ל־${esc(other.name)}`}</h2><span class="status-tag pending">${fmtWhen(t.ts)}</span></div>
+        <div class="trade-sides">
+          <div class="trade-side"><h3>📥 אתם מקבלים</h3>${sideChips(iGet)}</div>
+          <div class="arrow">⇄</div>
+          <div class="trade-side"><h3>📤 אתם נותנים</h3>${sideChips(iGive)}</div>
+        </div>
+        <div style="display:flex;gap:10px">
+          ${inbound ? `<button class="btn green" style="flex:1" data-accept="${t.id}">✅ מסכים/ה!</button><button class="btn ghost" data-decline="${t.id}">לא, תודה</button>`
+            : `<button class="btn ghost small" data-cancel="${t.id}">לבטל את ההצעה</button><span class="muted" style="font-size:14px;align-self:center">מחכה ש${esc(other.name)} ת/יאשר</span>`}
+        </div>
+      </section>`;
+  };
+
+  render('cards', `
+    <a class="back" href="#/cards">→ לאוסף</a>
+    <div class="page-head"><h1>🤝 החלפות</h1><p class="muted">מחליפים קלפים (וגם כסף) עם האחים. ההצעה מחכה עד שהצד השני נכנס ומאשר.</p></div>
+    ${others.length ? '<a class="btn block" href="#/trade/new">➕ הצעת החלפה חדשה</a>' : '<div class="notice info"><span class="ico">👫</span><span>כדי להחליף צריך עוד שחקן. הורה יכול להוסיף ילדים באזור ההורים.</span></div>'}
+    ${incoming.length ? `<h2>📥 הצעות אליכם</h2>${incoming.map((t) => tradeCard(t, true)).join('')}` : ''}
+    ${outgoing.length ? `<h2>📤 הצעות ששלחתם</h2>${outgoing.map((t) => tradeCard(t, false)).join('')}` : ''}
+    ${!incoming.length && !outgoing.length ? '<div class="empty muted"><div class="big-emoji">🤝</div>אין הצעות פתוחות כרגע</div>' : ''}
+    ${history.length ? `<section class="card"><h2>📜 החלפות קודמות</h2><div class="list">${history.map((t) => {
+      const inbound = t.to === kid.id;
+      const other = store.kidById(inbound ? t.from : t.to);
+      return `<div class="row"><div class="bubble" style="background:#f3f2ff;border-radius:50%">${esc(other?.avatar || '👤')}</div>
+        <div class="grow"><div class="title">${inbound ? 'מ־' : 'ל־'}${esc(other?.name || '')}</div><div class="sub">${fmtWhen(t.doneTs || t.ts)}</div></div>
+        <span class="status-tag ${t.status}">${STATUS[t.status] || ''}</span></div>`;
+    }).join('')}</div></section>` : ''}
+  `);
+
+  $app.querySelectorAll('[data-accept]').forEach((b) => b.addEventListener('click', async () => {
+    if (!await modal({ emoji: '🤝', title: 'לאשר את ההחלפה?', text: 'הקלפים והכסף יעברו מיד. אי אפשר לבטל אחר כך.', confirm: 'כן, מחליפים!', cancel: 'עוד רגע' })) return;
+    try {
+      store.respondTrade(kid.id, b.dataset.accept, true);
+      confetti(['🤝', '🃏', '🎉', '✨']);
+      toast('ההחלפה בוצעה! 🎉');
+    } catch (ex) {
+      toast(ex.message);
+    }
+    pageTrade();
+  }));
+  $app.querySelectorAll('[data-decline]').forEach((b) => b.addEventListener('click', () => {
+    try { store.respondTrade(kid.id, b.dataset.decline, false); toast('ההצעה נדחתה'); } catch (ex) { toast(ex.message); }
+    pageTrade();
+  }));
+  $app.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => {
+    try { store.cancelTrade(kid.id, b.dataset.cancel); toast('ההצעה בוטלה'); } catch (ex) { toast(ex.message); }
+    pageTrade();
+  }));
+}
+
+async function pageTradeNew(extra = '') {
+  if (!store.cardsEnabled()) return cardsOffPage();
+  const kid = store.activeKid();
+  const others = store.kids().filter((k) => k.id !== kid.id);
+  if (!others.length) return go('#/trade');
+  let d = ui.tradeDraft;
+  if (!d || d.from !== kid.id || d.extra !== extra || !store.kidById(d.to)) {
+    d = ui.tradeDraft = { from: kid.id, extra, to: others[0].id, give: {}, want: {}, giveCash: '', wantCash: '' };
+    const [mode, no] = String(extra).split('-');
+    const c = CARD_BY_NO[Number(no)];
+    if (c && mode === 'give' && store.cardCount(kid, c.id)) d.give[c.id] = 1;
+    if (c && mode === 'want') {
+      const owner = others.find((k) => store.cardCount(k, c.id));
+      if (owner) { d.to = owner.id; d.want[c.id] = 1; }
+    }
+  }
+
+  render('cards', `
+    <a class="back" href="#/trade">→ להחלפות</a>
+    <div class="page-head"><h1>🤝 הצעת החלפה</h1><p class="muted">בוחרים מה נותנים ומה רוצים. אפשר גם להוסיף כסף.</p></div>
+    <section class="card"><h2>עם מי מחליפים?</h2><div class="profiles mini" id="partners"></div></section>
+    <section class="card"><h2>📤 מה אתם נותנים</h2><div class="picker" id="give"></div>
+      <div class="amount-wrap small"><input class="input" id="give-cash" type="number" inputmode="decimal" min="0" step="1" placeholder="0" dir="ltr" value="${esc(d.giveCash)}"><span class="cur">₪ מהקופה שלכם</span></div></section>
+    <section class="card"><h2>📥 מה אתם רוצים</h2><div class="picker" id="want"></div>
+      <div class="amount-wrap small"><input class="input" id="want-cash" type="number" inputmode="decimal" min="0" step="1" placeholder="0" dir="ltr" value="${esc(d.wantCash)}"><span class="cur">₪ מהקופה שלהם</span></div></section>
+    <div class="error-msg" id="terr"></div>
+    <button class="btn block" id="send">לשלוח את ההצעה ✉️</button>
+  `);
+
+  const order = (a, b) => RARITY_KEYS.indexOf(CARD_MAP[b].rarity) - RARITY_KEYS.indexOf(CARD_MAP[a].rarity) || CARD_MAP[a].no - CARD_MAP[b].no;
+  const picker = (owner, sel, key) => {
+    const ids = Object.keys(owner.cards || {}).filter((id) => CARD_MAP[id] && owner.cards[id] > 0).sort(order);
+    if (!ids.length) return `<span class="muted">${owner.id === kid.id ? 'עוד אין לכם קלפים' : `ל־${esc(owner.name)} עוד אין קלפים`}</span>`;
+    return ids.map((id) => {
+      const c = CARD_MAP[id];
+      const n = owner.cards[id];
+      return `<button type="button" class="tchip ${sel[id] ? 'sel' : ''}" data-${key}="${esc(id)}" style="--gem:${GEM_COLOR[c.rarity]}">${c.emoji} <span class="nm">${esc(c.name)}</span>${n > 1 ? `<span class="cnt">${num(`×${n}`)}</span>` : ''}</button>`;
+    }).join('');
+  };
+  const draw = () => {
+    const partner = store.kidById(d.to);
+    $app.querySelector('#partners').innerHTML = others.map((k) => `
+      <button class="profile ${k.id === d.to ? 'sel' : ''}" data-to="${esc(k.id)}" style="${k.id === d.to ? 'border-color:var(--primary);background:var(--primary-soft)' : ''}">
+        <span class="av">${esc(k.avatar)}</span><span class="pname">${esc(k.name)}</span></button>`).join('');
+    $app.querySelector('#give').innerHTML = picker(kid, d.give, 'g');
+    $app.querySelector('#want').innerHTML = picker(partner, d.want, 'w');
+    $app.querySelectorAll('[data-to]').forEach((b) => b.addEventListener('click', () => {
+      if (d.to !== b.dataset.to) { d.to = b.dataset.to; d.want = {}; }
+      draw();
+    }));
+    $app.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
+      if (d.give[b.dataset.g]) delete d.give[b.dataset.g]; else d.give[b.dataset.g] = 1;
+      b.classList.toggle('sel');
+    }));
+    $app.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => {
+      if (d.want[b.dataset.w]) delete d.want[b.dataset.w]; else d.want[b.dataset.w] = 1;
+      b.classList.toggle('sel');
+    }));
+  };
+  draw();
+  $app.querySelector('#give-cash').addEventListener('input', (e) => { d.giveCash = e.target.value; });
+  $app.querySelector('#want-cash').addEventListener('input', (e) => { d.wantCash = e.target.value; });
+  $app.querySelector('#send').addEventListener('click', async () => {
+    const partner = store.kidById(d.to);
+    try {
+      store.proposeTrade(kid.id, d.to, { cards: d.give, cash: d.giveCash }, { cards: d.want, cash: d.wantCash });
+      ui.tradeDraft = null;
+      await modal({ emoji: '✉️', title: 'ההצעה נשלחה!', text: `כש${esc(partner.name)} ת/ייכנס, ההצעה תחכה לאישור.`, confirm: 'יופי' });
+      go('#/trade');
+    } catch (ex) {
+      $app.querySelector('#terr').textContent = ex.message;
+    }
+  });
 }
 
 // ================= ניתוב =================
@@ -1747,7 +2397,7 @@ function go(hash) {
 }
 
 async function route() {
-  const [page, param] = location.hash.replace(/^#\/?/, '').split('/');
+  const [page, param, extra] = location.hash.replace(/^#\/?/, '').split('/');
   window.scrollTo(0, 0);
   document.getElementById('modal-root').innerHTML = '';
   activeChestView?.dispose(); // עוצרים את התלת-מימד כשעוזבים את מסך התיבה
@@ -1757,6 +2407,7 @@ async function route() {
     if (!store.storageOk) throw new Error('הדפדפן חוסם שמירת נתונים (אולי זה מצב גלישה בסתר). נסו בחלון רגיל.');
     await loadPrices();
     store.applyAllowances(); // דמי כיס של הימים שעברו
+    store.settleWeek(prices); // ביום ראשון: מכריזים על אלוף השבוע שעבר
     if (!store.hasParent()) return pageSetup();
     if (page === 'parent') return await pageParent();
     // לוח המשפחה: הדף הראשי כשאף אחד לא מחובר, ופתוח תמיד בכתובת #/family
@@ -1769,6 +2420,11 @@ async function route() {
       case 'learn': return pageLearn();
       case 'lesson': return pageLesson(param);
       case 'chest': return pageChest();
+      case 'cards': return await pageCards();
+      case 'card': return await pageCard(param);
+      case 'shop': return await pageShop();
+      case 'packs': return await pagePacks();
+      case 'trade': return param === 'new' ? await pageTradeNew(extra) : await pageTrade();
       default: return await pageHome();
     }
   } catch (err) {

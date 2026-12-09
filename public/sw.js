@@ -2,17 +2,19 @@
 // - קוד האפליקציה והמחירים: קודם מהרשת (תמיד הגרסה העדכנית), ואם אין רשת - מהמטמון.
 // - לוגואים, אייקונים וגופנים: קודם מהמטמון (מהיר), ומתעדכנים ברקע.
 // הנתונים של הילדים לא כאן - הם ב-localStorage, ולא נוגעים בהם.
-const CACHE = 'mashkiyon-v1';
+const CACHE = 'mashkiyon-v2';
 const SHELL = [
   './',
   'index.html',
   'styles.css',
+  'cards.css',
   'manifest.webmanifest',
   'js/app.js',
   'js/store.js',
   'js/portfolio.js',
   'js/assets.js',
   'js/lessons.js',
+  'js/cards.js',
   'data/prices.json',
   'icons/icon-192.png',
 ];

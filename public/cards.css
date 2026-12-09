@@ -1,0 +1,315 @@
+/* ================= קלפי משקיעון =================
+   כל המידות בקלף ב-cqw (אחוז מרוחב הקלף) - כך אותו קלף עובד גם קטן באוסף וגם גדול בדף הקלף. */
+@property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+.tc { position: relative; width: 100%; aspect-ratio: 5 / 7; container-type: inline-size; perspective: 1000px; color: #fff;
+  -webkit-user-select: none; user-select: none; font-family: inherit; }
+.tc[data-tc] { cursor: pointer; }
+.tc-tilt { --rx: 0deg; --ry: 0deg; --mx: 50%; --my: 50%; width: 100%; height: 100%;
+  transform: rotateX(var(--rx)) rotateY(var(--ry)); transform-style: preserve-3d; transition: transform .12s ease-out; }
+.tc-flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .7s cubic-bezier(.3, 1.4, .5, 1); }
+.tc.flipped .tc-flip { transform: rotateY(180deg); }
+.tc-face { position: absolute; inset: 0; border-radius: 7cqw; backface-visibility: hidden; -webkit-backface-visibility: hidden; padding: 2.2cqw; overflow: hidden; }
+.tc-info { transform: rotateY(180deg); }
+
+/* מסגרות לפי נדירות */
+.r-common .tc-face { background: linear-gradient(145deg, #f1f3f8, #9aa2b4 50%, #eef0f5); }
+.r-rare .tc-face { background: linear-gradient(145deg, #bae6fd, #2563eb 50%, #67e8f9); }
+.r-epic .tc-face { background: conic-gradient(from var(--spin), #7c3aed, #ec4899, #22d3ee, #7c3aed); animation: tc-spin 5s linear infinite; }
+.r-legend .tc-face { background: conic-gradient(from var(--spin), #fde68a, #b45309, #fff7cc, #d97706, #fde68a); animation: tc-spin 4s linear infinite; }
+.tc .tc-face { box-shadow: 0 4cqw 10cqw rgba(0, 0, 0, .35); }
+.r-rare .tc-face { box-shadow: 0 4cqw 10cqw rgba(0, 0, 0, .35), 0 0 7cqw rgba(56, 189, 248, .45); }
+.r-epic .tc-face { box-shadow: 0 4cqw 10cqw rgba(0, 0, 0, .35), 0 0 10cqw rgba(168, 85, 247, .6); }
+.r-legend .tc-face { box-shadow: 0 4cqw 10cqw rgba(0, 0, 0, .35), 0 0 13cqw rgba(251, 191, 36, .7); }
+@keyframes tc-spin { to { --spin: 360deg; } }
+.r-common { --gem: #cbd5e1; } .r-rare { --gem: #38bdf8; } .r-epic { --gem: #c084fc; } .r-legend { --gem: #fbbf24; }
+
+.tc-art { position: relative; height: 100%; border-radius: 5.2cqw; overflow: hidden; isolation: isolate;
+  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--c) 55%, #fff), var(--c) 55%, color-mix(in srgb, var(--c) 45%, #000)); }
+.tc-front .tc-art::after { content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .25) 0%, transparent 22%, transparent 52%, rgba(0, 0, 0, .82) 100%); }
+.tc-scene { position: absolute; inset: 0; display: grid; place-items: center; }
+.tc-rays { position: absolute; width: 230cqw; height: 230cqw; top: -55cqw; left: -65cqw;
+  background: repeating-conic-gradient(rgba(255, 255, 255, .1) 0 8deg, transparent 8deg 20deg); animation: tc-rot 24s linear infinite; }
+@keyframes tc-rot { to { transform: rotate(360deg); } }
+@keyframes tc-float { 50% { transform: translateY(-2.5cqw); } }
+
+.tc-logo { width: 43cqw; height: 43cqw; border-radius: 50%; display: grid; place-items: center; position: relative; z-index: 3; margin-top: -14cqw;
+  box-shadow: 0 3.5cqw 10cqw rgba(0, 0, 0, .45), 0 0 0 2.2cqw rgba(255, 255, 255, .25), 0 0 18cqw color-mix(in srgb, var(--c) 60%, #fff);
+  animation: tc-float 3.2s ease-in-out infinite; }
+.tc-logo img { width: 78%; height: 78%; object-fit: contain; }
+.tc-logo.emoji { background: rgba(255, 255, 255, .92); font-size: 24cqw; line-height: 1; }
+.tc-emo { position: absolute; z-index: 3; right: 6cqw; top: 50cqw; font-size: 17cqw; line-height: 1; filter: drop-shadow(0 2cqw 3cqw rgba(0, 0, 0, .45));
+  animation: tc-float 3.2s ease-in-out infinite; animation-delay: -1.4s; }
+.tc-big { position: relative; z-index: 3; font-size: 40cqw; line-height: 1; margin-top: -16cqw;
+  filter: drop-shadow(0 0 6cqw rgba(255, 255, 255, .55)) drop-shadow(0 3cqw 3cqw rgba(0, 0, 0, .4)); animation: tc-float 2.6s ease-in-out infinite; }
+.tc-big.gold { filter: sepia(1) saturate(5) hue-rotate(-8deg) brightness(1.2) contrast(1.1) drop-shadow(0 0 6cqw rgba(255, 240, 170, 1)) drop-shadow(0 3cqw 3cqw rgba(0, 0, 0, .4)); }
+.tc-deco { position: absolute; top: 17cqw; z-index: 4; font-size: 13cqw; line-height: 1; filter: drop-shadow(0 1cqw 1.5cqw rgba(0, 0, 0, .4)); animation: tc-float 2.6s ease-in-out infinite; }
+
+/* אפקטים */
+.tc-bub { position: absolute; bottom: -8cqw; border-radius: 50%; border: .7cqw solid rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .12); z-index: 2; animation: tc-rise linear infinite; }
+@keyframes tc-rise { to { transform: translateY(-165cqw); opacity: 0; } }
+.tc-ring { position: absolute; z-index: 2; width: 82cqw; height: 82cqw; top: calc(50% - 41cqw - 14cqw); left: 9cqw; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 55%, rgba(255, 255, 255, .85) 80%, transparent 100%); animation: tc-rot 2.2s linear infinite;
+  -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%, #000 64%, transparent 66%); mask: radial-gradient(circle, transparent 58%, #000 60%, #000 64%, transparent 66%); }
+.tc-ring.b { width: 100cqw; height: 100cqw; top: calc(50% - 50cqw - 14cqw); left: 0; animation-duration: 3.4s; animation-direction: reverse; opacity: .6; }
+.tc-zap { position: absolute; height: .7cqw; z-index: 2; background: linear-gradient(90deg, transparent, #fff, transparent); animation: tc-blink 1.6s ease-in-out infinite; }
+@keyframes tc-blink { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+.tc-tw { position: absolute; z-index: 5; font-style: normal; font-size: 5cqw; color: #fff; text-shadow: 0 0 3cqw #fff; animation: tc-tw 1.8s ease-in-out infinite; }
+@keyframes tc-tw { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: 1; transform: scale(1.1); } }
+.tc-coin { position: absolute; top: -10cqw; z-index: 2; font-style: normal; font-size: 7cqw; animation: tc-fall 3.2s linear infinite; }
+@keyframes tc-fall { to { transform: translateY(150cqw) rotate(360deg); } }
+.tc-speed { position: absolute; left: -40%; width: 40%; height: .8cqw; z-index: 2; border-radius: 1cqw;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .9)); animation: tc-zoom 1.2s linear infinite; }
+@keyframes tc-zoom { to { transform: translateX(350%); } }
+.tc-chart { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
+.tc-chart polyline { fill: none; stroke: rgba(255, 255, 255, .8); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.tc-chart polygon { fill: rgba(255, 255, 255, .85); }
+
+/* תגיות על הקלף */
+.tc-power { position: absolute; top: 3.5cqw; left: 3.5cqw; z-index: 6; width: 21cqw; height: 23cqw; display: grid; place-items: center; align-content: center;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: #fff; color: color-mix(in srgb, var(--c) 80%, #000);
+  filter: drop-shadow(0 1cqw 2cqw rgba(0, 0, 0, .4)); }
+.tc-power b { font-size: 7.5cqw; font-weight: 900; line-height: 1; }
+.tc-power small { font-size: 3.2cqw; font-weight: 800; color: #555; }
+.r-legend .tc-power { background: linear-gradient(160deg, #fff7c2, #f59e0b); color: #7c2d12; }
+.r-epic .tc-power { background: linear-gradient(160deg, #fff, #e9d5ff); }
+.r-rare .tc-power { background: linear-gradient(160deg, #fff, #dbeafe); }
+.tc-gems { position: absolute; top: 5cqw; right: 4.5cqw; z-index: 6; display: flex; gap: 1.1cqw; }
+.tc-gems i { width: 3.9cqw; height: 3.9cqw; transform: rotate(45deg); border-radius: .7cqw; background: var(--gem);
+  box-shadow: 0 0 3cqw var(--gem), inset 0 0 0 .5cqw rgba(255, 255, 255, .6); }
+
+.tc-plate { position: absolute; bottom: 0; left: 0; right: 0; z-index: 6; padding: 0 5cqw 4.3cqw; text-align: right; }
+.tc-name { font-size: 10.5cqw; font-weight: 900; line-height: 1.05; letter-spacing: -.2cqw; text-shadow: 0 1cqw 0 rgba(0, 0, 0, .35), 0 0 6cqw rgba(0, 0, 0, .4);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-legend .tc-name { background: linear-gradient(180deg, #fff7cc, #fbbf24 60%, #f59e0b); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 1cqw 0 rgba(0, 0, 0, .4)); text-shadow: none; }
+.tc-epi { font-size: 4.6cqw; font-weight: 700; opacity: .92; margin-top: 1.4cqw; }
+.tc-chips { display: flex; gap: 2cqw; margin-top: 3.2cqw; direction: rtl; }
+.tc-chips span { flex: 1; display: flex; align-items: center; justify-content: center; gap: 1.2cqw; padding: 1.7cqw 0; border-radius: 3.5cqw;
+  background: rgba(255, 255, 255, .14); font-weight: 900; font-size: 5.7cqw; line-height: 1.1; }
+.tc-chips em { font-style: normal; font-size: 5cqw; }
+.tc-chips .g { box-shadow: inset 0 0 0 .55cqw #4ade80; } .tc-chips .s { box-shadow: inset 0 0 0 .55cqw #60a5fa; } .tc-chips .r { box-shadow: inset 0 0 0 .55cqw #f87171; }
+
+/* ברק */
+.tc-foil, .tc-glare { position: absolute; inset: 2.2cqw; z-index: 7; pointer-events: none; border-radius: 5.2cqw; }
+.tc-glare { background: radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, .45), transparent 45%); mix-blend-mode: overlay; }
+.r-common .tc-foil { display: none; }
+.r-rare .tc-foil { mix-blend-mode: soft-light; opacity: .6;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .9) 48%, transparent 66%) 0 0 / 300% 300%; animation: tc-sheen 4s ease-in-out infinite alternate; }
+.r-epic .tc-foil { mix-blend-mode: color-dodge; opacity: .38;
+  background: repeating-linear-gradient(115deg, transparent 0 3.5cqw, rgba(255, 0, 200, .4) 7cqw, rgba(0, 240, 255, .4) 10.5cqw, rgba(255, 240, 0, .35) 14cqw, transparent 18cqw);
+  background-size: 300% 300%; animation: tc-sheen 6s ease-in-out infinite alternate; }
+.r-legend .tc-foil { mix-blend-mode: overlay; opacity: .45;
+  background: radial-gradient(circle, rgba(255, 255, 255, .95) 0 .45cqw, transparent .75cqw) 0 0 / 8cqw 8cqw,
+              linear-gradient(125deg, #ff0080, #ff8c00, #ffe600, #00e676, #00b0ff, #d500f9, #ff0080) 0 0 / 300% 300%;
+  -webkit-mask: linear-gradient(115deg, transparent 25%, #000 45%, #000 55%, transparent 75%) 0 0 / 300% 300%;
+          mask: linear-gradient(115deg, transparent 25%, #000 45%, #000 55%, transparent 75%) 0 0 / 300% 300%;
+  animation: tc-band 3.5s ease-in-out infinite alternate; }
+@keyframes tc-sheen { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+@keyframes tc-band { from { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; } to { -webkit-mask-position: 0% 0%; mask-position: 0% 0%; } }
+
+/* הצד של המידע */
+.tc-art-info { background: linear-gradient(180deg, #1d1f3a, #10112a); padding: 5.5cqw 5.5cqw 4cqw; display: flex; flex-direction: column; gap: 3.2cqw; text-align: right; }
+.tc-art-info h3 { margin: 0; font-size: 7.5cqw; font-weight: 900; line-height: 1.15; }
+.tc-fact { display: flex; gap: 3cqw; align-items: center; font-size: 4.6cqw; font-weight: 500; line-height: 1.3; background: rgba(255, 255, 255, .07); border-radius: 4cqw; padding: 2.8cqw 3.2cqw; }
+.tc-fact > span:first-child { font-size: 7.5cqw; line-height: 1; flex: none; }
+.tc-did { margin-top: auto; font-size: 4.4cqw; color: #fde68a; line-height: 1.35; }
+.tc-meta { font-size: 3.8cqw; opacity: .6; text-align: center; }
+
+/* קלף שעוד אין */
+.tc.locked .tc-face { background: linear-gradient(145deg, #3f3d6b, #24234a); box-shadow: none; animation: none; }
+.tc-art-lock { background: repeating-linear-gradient(45deg, #2b2a52 0 4cqw, #262549 4cqw 8cqw); display: grid; place-items: center; }
+.tc-q { font-size: 38cqw; filter: brightness(0) invert(.28); }
+.tc-lock-no { position: absolute; bottom: 6cqw; left: 0; right: 0; text-align: center; font-weight: 900; font-size: 9cqw; color: #8c89c9; }
+.tc-lock-src { position: absolute; top: 4.5cqw; left: 5cqw; font-size: 9cqw; opacity: .75; }
+.tc.locked .tc-gems i { background: #5b5891; box-shadow: none; }
+
+/* גב הקלף */
+.tc-backcard .tc-face { background: linear-gradient(145deg, #818cf8, #3730a3); }
+.tc-art-back { background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, .25), transparent 55%), #312e81; display: grid; place-items: center; }
+.tc-art-back .tc-rays { background: repeating-conic-gradient(rgba(165, 180, 252, .25) 0 8deg, transparent 8deg 20deg); }
+.tc-coin-big { position: relative; z-index: 2; width: 50cqw; height: 50cqw; border-radius: 50%; display: grid; place-items: center; font-size: 24cqw;
+  background: radial-gradient(circle at 35% 30%, #fff3b0, #f59e0b 55%, #b45309); box-shadow: 0 0 0 2.5cqw rgba(255, 255, 255, .25), 0 0 18cqw rgba(253, 230, 138, .7); margin-top: -10cqw; }
+.tc-back-title { position: absolute; bottom: 15cqw; left: 0; right: 0; text-align: center; z-index: 2; font-size: 11.5cqw; font-weight: 900; text-shadow: 0 1cqw 0 rgba(0, 0, 0, .35); }
+
+/* תגיות מסביב לקלף */
+.tc-new { position: absolute; top: -2.5cqw; right: -2cqw; z-index: 10; background: #ef4444; color: #fff; font-weight: 900; font-size: max(11px, 6cqw);
+  padding: 1cqw 3.5cqw; border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); transform: rotate(8deg); }
+.tc-count { position: absolute; bottom: -2cqw; left: -2cqw; z-index: 10; background: #1d1b3a; color: #fff; font-weight: 800; font-size: max(11px, 6cqw);
+  padding: .8cqw 3cqw; border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+
+/* קלף קטן (אוסף): בלי אנימציות, רק השם והכוח */
+.tc.mini .tc-face, .tc.mini .tc-face *, .tc.mini .tc-face *::before, .tc.mini .tc-face *::after { animation: none !important; }
+.tc.mini .tc-epi, .tc.mini .tc-bub, .tc.mini .tc-coin, .tc.mini .tc-speed, .tc.mini .tc-zap, .tc.mini .tc-tw, .tc.mini .tc-glare { display: none; }
+.tc.mini .tc-name { font-size: 12cqw; }
+.tc.mini .tc-chips span { font-size: 7cqw; padding: 1.4cqw 0; }
+.tc.mini .tc-chips em { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tc *, .tc *::before, .tc *::after { animation: none !important; }
+}
+
+/* ================= דף האוסף ================= */
+.collection-head { background: linear-gradient(135deg, #4338ca, #7c3aed 60%, #db2777); color: #fff; border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 10px 30px rgba(91, 76, 245, .3); }
+.collection-head h1 { color: #fff; }
+.collection-head .bar { height: 14px; border-radius: 99px; background: rgba(255, 255, 255, .22); overflow: hidden; }
+.collection-head .bar > div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #fde68a, #fbbf24); box-shadow: 0 0 12px #fbbf24; }
+.collection-head .row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.collection-head .btn { background: rgba(255, 255, 255, .18); color: #fff; box-shadow: none; }
+.collection-head .btn.hot { background: #fff; color: #5b21b6; }
+.dot-count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 99px; background: #ef4444; color: #fff; font-size: 13px; font-weight: 800; padding: 0 6px; margin-inline-start: 4px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 12px; }
+.card-grid a { display: block; transition: transform .15s; }
+.card-grid a:hover { transform: translateY(-4px) scale(1.03); }
+.stat-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.stat-legend b { color: var(--ink); }
+
+/* דף קלף */
+.card-page { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.card-stage { width: min(300px, 78vw); padding: 10px 0; }
+.card-page .hint { font-size: 13px; color: var(--muted); }
+.card-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.owners { display: flex; flex-wrap: wrap; gap: 8px; }
+.owners span { background: var(--primary-soft); border-radius: 99px; padding: 4px 12px; font-weight: 600; font-size: 14px; }
+
+/* ================= חבילות ================= */
+.pack { position: relative; width: 190px; height: 270px; border-radius: 14px 14px 18px 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  color: #fff; text-align: center; cursor: pointer; isolation: isolate; overflow: hidden;
+  background: linear-gradient(160deg, #6366f1, #4338ca 45%, #1e1b4b); box-shadow: 0 16px 36px rgba(30, 27, 75, .45), inset 0 0 0 3px rgba(255, 255, 255, .25); }
+.pack::before { content: ''; position: absolute; inset: 0; z-index: -1; background: repeating-conic-gradient(rgba(255, 255, 255, .08) 0 8deg, transparent 8deg 20deg);
+  animation: tc-rot 20s linear infinite; width: 300%; height: 300%; left: -100%; top: -100%; }
+.pack::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; mix-blend-mode: overlay;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .7) 48%, transparent 66%) 0 0 / 300% 300%; animation: tc-sheen 3s ease-in-out infinite alternate; }
+.pack.gold { background: linear-gradient(160deg, #fde68a, #f59e0b 45%, #92400e); }
+.pack.diamond { background: linear-gradient(160deg, #a5f3fc, #8b5cf6 50%, #4c1d95); }
+.pack.badge { background: linear-gradient(160deg, #6ee7b7, #059669 50%, #064e3b); }
+.pack.lesson { background: linear-gradient(160deg, #93c5fd, #2563eb 50%, #1e3a8a); }
+.pack .p-top { position: absolute; top: 0; left: 0; right: 0; height: 30px; z-index: 2; background: rgba(255, 255, 255, .22);
+  clip-path: polygon(0 0, 100% 0, 100% 70%, 92% 100%, 84% 70%, 76% 100%, 68% 70%, 60% 100%, 52% 70%, 44% 100%, 36% 70%, 28% 100%, 20% 70%, 12% 100%, 4% 70%, 0 100%); }
+.pack .p-emoji { font-size: 64px; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .35)); position: relative; z-index: 2; }
+.pack .p-name { font-weight: 900; font-size: 22px; text-shadow: 0 2px 0 rgba(0, 0, 0, .3); position: relative; z-index: 2; padding: 0 10px; line-height: 1.15; }
+.pack .p-sub { font-size: 14px; opacity: .9; position: relative; z-index: 2; }
+.pack .p-brand { position: absolute; bottom: 12px; font-weight: 800; font-size: 13px; opacity: .8; z-index: 2; }
+.pack.small { width: 120px; height: 170px; }
+.pack.small .p-emoji { font-size: 40px; } .pack.small .p-name { font-size: 15px; } .pack.small .p-sub { font-size: 12px; }
+.pack.shake { animation: pack-shake .45s ease-in-out; }
+@keyframes pack-shake { 20% { transform: rotate(-6deg) scale(1.04); } 40% { transform: rotate(5deg) scale(1.06); } 60% { transform: rotate(-4deg) scale(1.04); } 80% { transform: rotate(2deg); } }
+.pack.torn .p-top { animation: pack-tear .5s ease-in forwards; }
+@keyframes pack-tear { to { transform: translate(-40px, -120px) rotate(-35deg); opacity: 0; } }
+.pack.torn { animation: pack-drop .6s .35s ease-in forwards; }
+@keyframes pack-drop { to { transform: translateY(160px) scale(.7); opacity: 0; } }
+
+.pack-shelf { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.pack-shelf .pack { transition: transform .15s; }
+.pack-shelf .pack:hover { transform: translateY(-6px) rotate(-2deg); }
+
+.open-stage { position: relative; min-height: 470px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px 0;
+  border-radius: var(--radius); background: radial-gradient(circle at 50% 40%, #3730a3, #1e1b4b 70%); color: #fff; overflow: hidden; }
+.open-stage .stage-rays { position: absolute; width: 900px; height: 900px; left: calc(50% - 450px); top: calc(50% - 470px);
+  background: repeating-conic-gradient(rgba(255, 255, 255, .07) 0 6deg, transparent 6deg 18deg); animation: tc-rot 30s linear infinite; pointer-events: none; }
+.open-stage > *:not(.stage-rays) { position: relative; }
+.open-stage .reveal { width: min(270px, 70vw); }
+.open-stage .reveal .tc-backcard { animation: card-in .5s cubic-bezier(.3, 1.5, .5, 1); }
+@keyframes card-in { from { transform: translateY(120px) scale(.6) rotate(-8deg); opacity: 0; } }
+.open-stage .reveal .tc.flip-out { animation: flip-out .22s ease-in forwards; }
+@keyframes flip-out { to { transform: rotateY(90deg) scale(1.05); } }
+.open-stage .reveal .tc.flip-in { animation: flip-in .55s cubic-bezier(.3, 1.5, .5, 1); }
+@keyframes flip-in { from { transform: rotateY(-90deg) scale(1.05); } }
+.open-stage .burst { position: absolute; inset: -40%; border-radius: 50%; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle, var(--burst, #fff) 0%, transparent 60%); }
+.open-stage .burst.go { animation: burst 1s ease-out; }
+@keyframes burst { 0% { opacity: .95; transform: scale(.3); } 100% { opacity: 0; transform: scale(1.4); } }
+.open-stage .rarity-label { font-weight: 900; font-size: 22px; letter-spacing: .5px; min-height: 32px; text-shadow: 0 0 18px var(--burst, transparent); }
+.open-stage .open-hint { opacity: .85; font-size: 15px; min-height: 22px; }
+.open-stage .counter { position: absolute; top: 12px; right: 16px; font-weight: 800; opacity: .8; }
+.pack-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; width: 100%; padding: 0 16px; }
+.open-stage .actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+/* ================= חנות ================= */
+.shop-tabs { display: flex; gap: 8px; }
+.shop-tabs button { flex: 1; padding: 12px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); font-weight: 700; }
+.shop-tabs button.active { background: var(--primary); color: #fff; }
+.pack-offer { display: flex; gap: 16px; align-items: center; }
+.pack-offer .info { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pack-offer .price { font-size: 22px; font-weight: 900; }
+.odds { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; color: var(--muted); }
+.odds i { display: inline-block; width: 9px; height: 9px; transform: rotate(45deg); border-radius: 2px; margin-inline-end: 4px; }
+.items-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.item { background: #f7f7ff; border-radius: 18px; padding: 14px 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; border: 2px solid transparent; }
+.item.on { border-color: var(--primary); background: var(--primary-soft); }
+.item .preview-av { width: 64px; height: 64px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 34px; }
+.item .t { font-weight: 700; font-size: 15px; }
+.item .p { font-size: 14px; color: var(--muted); }
+.item .btn { width: 100%; }
+.theme-swatch { width: 100%; height: 56px; border-radius: 12px; }
+.title-tag { display: inline-flex; align-items: center; gap: 4px; background: linear-gradient(90deg, #fde68a, #fbcfe8); color: #6b21a8; border-radius: 999px;
+  padding: 2px 10px; font-size: 13px; font-weight: 800; white-space: nowrap; }
+.hero .title-tag { align-self: flex-start; }
+
+/* מסגרות לדמות */
+.fr { position: relative; isolation: isolate; }
+.fr-silver { box-shadow: 0 0 0 4px #cbd5e1, 0 0 12px rgba(148, 163, 184, .7) !important; }
+.fr-gold { box-shadow: 0 0 0 4px #fbbf24, 0 0 16px rgba(251, 191, 36, .8) !important; }
+.fr.fr-neon { box-shadow: 0 0 0 3px #e879f9, 0 0 14px #c026d3, 0 0 28px rgba(192, 38, 211, .6); animation: fr-pulse 1.6s ease-in-out infinite; }
+@keyframes fr-pulse { 50% { box-shadow: 0 0 0 3px #f0abfc, 0 0 22px #d946ef, 0 0 40px rgba(217, 70, 239, .7); } }
+.fr-fire::before, .fr-rainbow::before, .fr-champ::before, .fr-collector::before { content: ''; position: absolute; inset: -5px; padding: 4px; border-radius: inherit; z-index: 1;
+  pointer-events: none; animation: tc-spin 2.5s linear infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.fr-fire::before { background: conic-gradient(from var(--spin), #fde047, #f97316, #dc2626, #f97316, #fde047); }
+.fr-rainbow::before { background: conic-gradient(from var(--spin), #ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #6366f1, #d946ef, #ef4444); }
+.fr-champ::before { background: conic-gradient(from var(--spin), #fef3c7, #f59e0b, #fff7cc, #b45309, #fef3c7); }
+.fr-collector::before { background: conic-gradient(from var(--spin), #a5f3fc, #c4b5fd, #f0abfc, #a5f3fc); }
+.fr-fire { box-shadow: 0 0 16px rgba(249, 115, 22, .7) !important; }
+.fr-champ { box-shadow: 0 0 18px rgba(251, 191, 36, .9) !important; }
+.fr-collector { box-shadow: 0 0 18px rgba(165, 243, 252, .9) !important; }
+.crown-mark { position: absolute; top: -16px; left: 50%; transform: translateX(-50%) rotate(-12deg); font-size: 22px; z-index: 3; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .3)); line-height: 1; }
+.profile .av, .podium .av, .bubble { position: relative; }
+.profile .av { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; }
+.profiles.mini .profile .av { width: 54px; height: 54px; }
+
+/* רקעים לבית */
+.hero.th-space, .theme-swatch.th-space { background: radial-gradient(circle at 20% 20%, rgba(255, 255, 255, .25) 0 1px, transparent 2px) 0 0 / 22px 22px, radial-gradient(circle at 80% 70%, rgba(255, 255, 255, .2) 0 1px, transparent 2px) 0 0 / 31px 31px, linear-gradient(135deg, #0f172a, #312e81 60%, #6d28d9); }
+.hero.th-ocean, .theme-swatch.th-ocean { background: radial-gradient(circle at 80% 110%, rgba(255, 255, 255, .25), transparent 40%), linear-gradient(160deg, #0ea5e9, #0369a1 55%, #1e3a8a); }
+.hero.th-candy, .theme-swatch.th-candy { background: repeating-linear-gradient(45deg, rgba(255, 255, 255, .12) 0 14px, transparent 14px 28px), linear-gradient(135deg, #f472b6, #c084fc 55%, #60a5fa); }
+.hero.th-jungle, .theme-swatch.th-jungle { background: radial-gradient(circle at 10% 0%, rgba(253, 224, 71, .35), transparent 40%), linear-gradient(160deg, #16a34a, #15803d 50%, #14532d); }
+.hero.th-gold, .theme-swatch.th-gold { background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .35) 48%, transparent 66%) 0 0 / 300% 300%, linear-gradient(135deg, #f59e0b, #b45309 55%, #78350f);
+  animation: tc-sheen 4s ease-in-out infinite alternate; }
+
+/* ================= החלפות ================= */
+.trade-card { display: flex; flex-direction: column; gap: 10px; }
+.trade-sides { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.trade-sides .arrow { font-size: 26px; align-self: center; }
+.trade-side { background: #f7f7ff; border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.trade-side h3 { font-size: 14px; color: var(--muted); font-weight: 600; }
+.trade-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tchip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; background: #fff; font-size: 14px; font-weight: 600;
+  box-shadow: inset 0 0 0 2px var(--gem, #cbd5e1); max-width: 100%; }
+.tchip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.tchip { cursor: pointer; }
+button.tchip.sel { background: var(--primary); color: #fff; box-shadow: inset 0 0 0 2px var(--primary); }
+.tchip .cnt { font-size: 12px; opacity: .7; }
+.picker { display: flex; flex-wrap: wrap; gap: 6px; max-height: 260px; overflow: auto; padding: 4px; }
+.status-tag { font-size: 13px; font-weight: 700; border-radius: 99px; padding: 2px 10px; }
+.status-tag.pending { background: var(--yellow-soft); color: #92400e; }
+.status-tag.accepted { background: var(--green-soft); color: var(--green); }
+.status-tag.declined, .status-tag.failed, .status-tag.cancelled { background: var(--red-soft); color: var(--red); }
+
+/* ================= אלוף השבוע ================= */
+.champ-card { background: linear-gradient(135deg, #fef3c7, #fde68a 50%, #fbbf24); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 10px 28px rgba(245, 158, 11, .3); color: #78350f; }
+.champ-card h2 { color: #78350f; }
+.champ-who { display: flex; align-items: center; gap: 12px; }
+.champ-who .av { width: 60px; height: 60px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 34px; flex: none; }
+.champ-who .nm { font-weight: 900; font-size: 20px; }
+.week-list { display: flex; flex-direction: column; gap: 6px; }
+.week-row { display: flex; align-items: center; gap: 10px; background: rgba(255, 255, 255, .55); border-radius: 14px; padding: 6px 10px; }
+.week-row .rk { width: 26px; font-weight: 900; text-align: center; }
+.week-row .av { font-size: 24px; }
+.week-row .grow { flex: 1; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week-row .chg { font-weight: 800; }
+
+.trade-dot { inset-inline-start: auto; inset-inline-end: 6px; animation-delay: -.7s; }
+.profile { position: relative; }

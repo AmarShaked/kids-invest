@@ -2,6 +2,11 @@
 // מבנה: הורה אחד עם קוד, וכמה ילדים - לכל ילד קופה, השקעות, פעולות ושיעורים.
 import { ASSETS, ASSET_MAP, quoteOf } from './assets.js';
 import { LESSONS } from './lessons.js';
+import {
+  CARD_MAP, PACKS, packPool, RARITY_KEYS, RARITIES, LESSON_CARD, OWL_CARD, TROPHY_CARD,
+  CHEST_CARD_CHANCE, COSMETIC_MAP, MILESTONES,
+} from './cards.js';
+import { periodReturn } from './portfolio.js';
 
 const KEY = 'mashkiyon:v1';
 export const AVATARS = ['🦁', '🐯', '🐼', '🦊', '🐸', '🐵', '🦄', '🐙', '🐬', '🦖', '🐱', '🐶', '🐰', '🐨', '🐧', '🦉', '🐝', '🦋', '🐢', '🦈'];
@@ -229,6 +234,7 @@ export function resetKid(id) {
     transactions: [],
     createdAt: Date.now(),
     deposits: 0,
+    spent: 0,
     pendingAllowance: null,
     allowanceLastPaid: dayKey(), // דמי הכיס ממשיכים ממחר
   });
@@ -237,6 +243,7 @@ export function resetKid(id) {
 
 export function removeKid(id) {
   state.kids = state.kids.filter((k) => k.id !== id);
+  state.trades = (state.trades || []).filter((t) => t.from !== id && t.to !== id);
   if (state.activeKidId === id) state.activeKidId = null;
   save();
 }
@@ -422,7 +429,14 @@ export function claimDailyChest(kidId, prices) {
     }
   }
 
-  kid.lastChestResult = { day: today, steps, tier, cash, gift, streak: kid.streak, seen: false };
+  // קלף מהתיבה (ככל שהתיבה טובה יותר - יותר סיכוי, וקלף נדיר יותר)
+  let card = false;
+  if (cardsEnabled() && Math.random() < CHEST_CARD_CHANCE[tier]) {
+    addPack(kid, `chest${tier}`);
+    card = true;
+  }
+
+  kid.lastChestResult = { day: today, steps, tier, cash, gift, card, streak: kid.streak, seen: false };
   save();
   return kid.lastChestResult;
 }
@@ -524,6 +538,325 @@ export function answerLesson(kidId, lessonId, answer) {
     save();
   }
   return { correct, bonus, allBonus };
+}
+
+// ---------- קלפים ----------
+// לכל ילד: cards = { מזהה קלף: כמה יש }, packs = חבילות שעוד לא נפתחו.
+// הכסף שמוציאים על חבילות וקישוטים נרשם כ"הוצאה" (spend) - הוא לא נחשב הפסד בהשקעות.
+export const cardsEnabled = () => state.cardsEnabled !== false;
+export function setCardsEnabled(on) {
+  state.cardsEnabled = !!on;
+  save();
+}
+
+const ensureCards = (kid) => {
+  if (!kid) throw new Error('לא נמצא');
+  kid.cards ||= {};
+  kid.packs ||= [];
+  kid.items ||= [];
+  kid.equip ||= {};
+  kid.cardGrants ||= [];
+  return kid;
+};
+export const cardCount = (kid, id) => kid?.cards?.[id] || 0;
+export const uniqueCards = (kid) => Object.values(kid?.cards || {}).filter((n) => n > 0).length;
+export const unopenedPacks = (kid) => kid?.packs || [];
+
+// מוציא כסף מהקופה (קניות בחנות / החלפות)
+function spend(kid, total, kind, label) {
+  const amount = round2(total);
+  if (!(amount > 0)) return 0;
+  if (amount > kid.cash + 0.001) throw new Error('אין מספיק כסף בקופה 🙈');
+  kid.transactions.push({ symbol: null, side: 'spend', kind, label, quantity: 0, price: 0, total: amount, profit: null, ts: Date.now() });
+  kid.cash = round2(kid.cash - amount);
+  kid.spent = round2((kid.spent || 0) + amount);
+  return amount;
+}
+
+function addPack(kid, type, extra = {}) {
+  ensureCards(kid);
+  const pack = { id: newId(), type, ts: Date.now(), ...extra };
+  kid.packs.push(pack);
+  return pack;
+}
+
+export function buyPack(kidId, type) {
+  const kid = ensureCards(kidById(kidId));
+  const def = PACKS[type];
+  if (!cardsEnabled() || !def?.shop) throw new Error('החבילה הזאת לא בחנות');
+  spend(kid, def.price, 'pack', def.name);
+  const pack = addPack(kid, type);
+  save();
+  return pack;
+}
+
+function drawCard(odds) {
+  const total = odds.reduce((a, b) => a + b, 0);
+  let x = Math.random() * total;
+  let i = 0;
+  while (i < odds.length - 1 && (x -= odds[i]) >= 0) i++;
+  // אם אין קלפים בדרגה הזאת - יורדים דרגה
+  for (let r = i; r >= 0; r--) {
+    const pool = packPool(RARITY_KEYS[r]);
+    if (pool.length) return pool[Math.floor(Math.random() * pool.length)].id;
+  }
+  return packPool('common')[0].id;
+}
+
+// פותחים חבילה: מגרילים קלפים (או קלפים קבועים - שיעור/אליפות) ומוסיפים לאוסף.
+// מחזיר [{ id, isNew }] - מהרגיל לנדיר, כדי שהכי טוב יגיע בסוף
+export function openPack(kidId, packId) {
+  const kid = ensureCards(kidById(kidId));
+  const i = kid.packs.findIndex((p) => p.id === packId);
+  if (i < 0) throw new Error('החבילה הזאת כבר נפתחה');
+  const pack = kid.packs[i];
+  const def = PACKS[pack.type] || PACKS.basic;
+  const ids = pack.cards?.length
+    ? [...pack.cards]
+    : Array.from({ length: def.size }, (_, n) => drawCard(n === def.size - 1 && def.last ? def.last : def.odds));
+  ids.sort((a, b) => RARITY_KEYS.indexOf(CARD_MAP[a].rarity) - RARITY_KEYS.indexOf(CARD_MAP[b].rarity));
+  kid.packs.splice(i, 1);
+  const result = ids.map((id) => {
+    const isNew = !kid.cards[id];
+    kid.cards[id] = (kid.cards[id] || 0) + 1;
+    return { id, isNew };
+  });
+  kid.packsOpened = (kid.packsOpened || 0) + 1;
+  save();
+  return result;
+}
+
+// מוכרים קלף כפול בחזרה לחנות (תמיד נשאר לפחות אחד באוסף)
+export function sellCard(kidId, cardId) {
+  const kid = ensureCards(kidById(kidId));
+  const card = CARD_MAP[cardId];
+  if (!card || cardCount(kid, cardId) < 2) throw new Error('אפשר למכור רק קלפים כפולים');
+  kid.cards[cardId]--;
+  const price = RARITIES[card.rarity].sell;
+  credit(kid, price, 'cardSale', card.name);
+  save();
+  return price;
+}
+
+// ---------- חנות קישוטים ----------
+export const ownsItem = (kid, id) => !!kid?.items?.includes(id);
+export const equipped = (kid) => kid?.equip || {};
+
+export function buyItem(kidId, itemId) {
+  const kid = ensureCards(kidById(kidId));
+  const item = COSMETIC_MAP[itemId];
+  if (!item || item.prize || !cardsEnabled()) throw new Error('הפריט הזה לא למכירה');
+  if (ownsItem(kid, itemId)) throw new Error('כבר יש לכם את זה');
+  spend(kid, item.price, 'item', item.name);
+  kid.items.push(itemId);
+  kid.equip[item.slot] = itemId; // קנינו - ישר משתמשים
+  save();
+}
+
+export function equipItem(kidId, slot, itemId) {
+  const kid = ensureCards(kidById(kidId));
+  if (itemId && (!ownsItem(kid, itemId) || COSMETIC_MAP[itemId]?.slot !== slot)) throw new Error('הפריט הזה לא שלכם');
+  kid.equip[slot] = itemId || null;
+  save();
+}
+
+// ---------- פרסים: קלפים על שיעורים, תגים ואבני דרך באוסף ----------
+// כל פרס ניתן פעם אחת (cardGrants). מחזיר מה התקבל עכשיו - כדי להציג הודעה
+export function syncRewards(kidId, earnedBadgeIds = []) {
+  const kid = ensureCards(kidById(kidId));
+  if (!cardsEnabled()) return [];
+  const got = [];
+  const grant = (key, fn) => {
+    if (kid.cardGrants.includes(key)) return;
+    kid.cardGrants.push(key);
+    got.push(fn());
+  };
+  for (const lessonId of kid.lessonsDone) {
+    const cardId = LESSON_CARD[lessonId];
+    if (cardId) grant(`lesson:${lessonId}`, () => { addPack(kid, 'lesson', { cards: [cardId] }); return { kind: 'lesson', cardId }; });
+  }
+  if (LESSONS.every((l) => kid.lessonsDone.includes(l.id))) {
+    grant('allLessons', () => { addPack(kid, 'special', { cards: [OWL_CARD] }); return { kind: 'owl', cardId: OWL_CARD }; });
+  }
+  for (const b of earnedBadgeIds) {
+    grant(`badge:${b}`, () => { addPack(kid, 'badge'); return { kind: 'badge', badge: b }; });
+  }
+  const uniq = uniqueCards(kid);
+  for (const m of MILESTONES) {
+    if (uniq < m.at) continue;
+    grant(`col:${m.at}`, () => {
+      if (m.pack) addPack(kid, m.pack);
+      if (m.item && !kid.items.includes(m.item)) kid.items.push(m.item);
+      return { kind: 'milestone', at: m.at, text: m.text };
+    });
+  }
+  if (got.length) save();
+  return got;
+}
+
+// ---------- החלפות בין ילדים ----------
+// ילד אחד מציע (קלפים ו/או כסף תמורת קלפים ו/או כסף), והשני מאשר או דוחה כשהוא נכנס
+const tradesList = () => (state.trades ||= []);
+export const tradesFor = (kidId) => tradesList().filter((t) => t.from === kidId || t.to === kidId).sort((a, b) => b.ts - a.ts);
+export const incomingTrades = (kidId) => tradesList().filter((t) => t.to === kidId && t.status === 'pending');
+
+function cleanSide(side) {
+  const cards = {};
+  for (const [id, n] of Object.entries(side?.cards || {})) {
+    const k = Math.floor(Number(n));
+    if (CARD_MAP[id] && k > 0) cards[id] = k;
+  }
+  const cash = round2(Number(side?.cash) || 0);
+  if (cash < 0 || cash > 100000) throw new Error('סכום לא תקין');
+  return { cards, cash };
+}
+const sideEmpty = (s) => !s.cash && !Object.keys(s.cards).length;
+const hasSide = (kid, s) => Object.entries(s.cards).every(([id, n]) => cardCount(kid, id) >= n) && s.cash <= kid.cash + 0.001;
+
+export function proposeTrade(fromId, toId, give, want) {
+  const from = ensureCards(kidById(fromId));
+  const to = ensureCards(kidById(toId));
+  if (from.id === to.id) throw new Error('אי אפשר להחליף עם עצמכם 😄');
+  if (!cardsEnabled()) throw new Error('הקלפים כבויים');
+  const g = cleanSide(give);
+  const w = cleanSide(want);
+  if (sideEmpty(g) && sideEmpty(w)) throw new Error('ההצעה ריקה. בחרו מה נותנים ומה רוצים');
+  if (!hasSide(from, g)) throw new Error('אין לכם את כל מה שאתם מציעים');
+  if (!hasSide(to, w)) throw new Error(`ל־${to.name} אין את כל מה שביקשתם`);
+  const t = { id: newId(), from: from.id, to: to.id, give: g, want: w, status: 'pending', ts: Date.now() };
+  // שומרים רק את ההיסטוריה האחרונה
+  state.trades = [t, ...tradesList().filter((x) => x.status === 'pending' || Date.now() - x.ts < 60 * 864e5)].slice(0, 60);
+  save();
+  return t;
+}
+
+function moveSide(giver, taker, s) {
+  for (const [id, n] of Object.entries(s.cards)) {
+    giver.cards[id] -= n;
+    taker.cards[id] = (taker.cards[id] || 0) + n;
+  }
+  if (s.cash > 0) {
+    spend(giver, s.cash, 'trade', `החלפה עם ${taker.name}`);
+    credit(taker, s.cash, 'trade', `החלפה עם ${giver.name}`);
+  }
+}
+
+export function respondTrade(kidId, tradeId, accept) {
+  const t = tradesList().find((x) => x.id === tradeId);
+  if (!t || t.to !== kidId || t.status !== 'pending') throw new Error('ההצעה הזאת כבר לא בתוקף');
+  t.doneTs = Date.now();
+  if (!accept) {
+    t.status = 'declined';
+    save();
+    return t;
+  }
+  const from = ensureCards(kidById(t.from));
+  const to = ensureCards(kidById(t.to));
+  if (!hasSide(from, t.give)) {
+    t.status = 'failed';
+    save();
+    throw new Error(`ל־${from.name} כבר אין את מה שהוצע (אולי נמכר או הוחלף). ההצעה בוטלה`);
+  }
+  if (!hasSide(to, t.want)) {
+    t.status = 'failed';
+    save();
+    throw new Error('כבר אין לכם את מה שביקשו מכם. ההצעה בוטלה');
+  }
+  moveSide(from, to, t.give);
+  moveSide(to, from, t.want);
+  t.status = 'accepted';
+  save();
+  return t;
+}
+
+export function cancelTrade(kidId, tradeId) {
+  const t = tradesList().find((x) => x.id === tradeId);
+  if (!t || t.from !== kidId || t.status !== 'pending') throw new Error('ההצעה הזאת כבר לא בתוקף');
+  t.status = 'cancelled';
+  t.doneTs = Date.now();
+  save();
+}
+
+// ---------- אלוף השבוע ----------
+// שבוע = מיום ראשון בחצות (שעון ישראל) עד יום ראשון הבא. מנצח מי שהרוויח הכי הרבה באחוזים
+// באותו שבוע (כסף שנכנס או יצא באמצע לא נחשב). ההכרזה - כשיש מחירים של סוף השבוע (ראשון בבוקר).
+export const DEFAULT_WEEKLY_PRIZE = 100;
+export const getWeeklyPrize = () => state.weeklyPrize ?? DEFAULT_WEEKLY_PRIZE;
+export function setWeeklyPrize(v) {
+  const n = round2(Number(v) || 0);
+  if (n < 0 || n > 5000) throw new Error('הפרס צריך להיות בין 0 ל-5,000 ₪');
+  state.weeklyPrize = n;
+  save();
+}
+
+const weekStartKey = (k) => addDays(k, -new Date(keyToUtc(k)).getUTCDay());
+function israelMidnight(k) {
+  const noon = keyToUtc(k) + 12 * 3600e3;
+  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).format(noon));
+  return keyToUtc(k) - (h - 12) * 3600e3;
+}
+export function currentWeek() {
+  const start = weekStartKey(dayKey());
+  return { start, T0: israelMidnight(start), T1: israelMidnight(addDays(start, 7)) };
+}
+
+export function weekStandings(prices, T0 = currentWeek().T0, T1 = currentWeek().T1) {
+  const key = (pct) => Math.round(pct * 100);
+  const rows = state.kids
+    .filter((k) => k.createdAt < T1)
+    .map((k) => ({ kid: k, pct: periodReturn(k, prices, T0, Math.min(T1, Date.now())) }))
+    .sort((a, b) => key(b.pct) - key(a.pct) || a.kid.name.localeCompare(b.kid.name, 'he'));
+  rows.forEach((r, i) => {
+    const prev = rows[i - 1];
+    r.rank = prev && key(prev.pct) === key(r.pct) ? prev.rank : i + 1;
+  });
+  return rows;
+}
+
+export const champions = () => state.champions || [];
+// האלופים של השבוע שעבר (הכתר נשאר עד ההכרזה הבאה)
+export function reigningChampions() {
+  const c = champions()[0];
+  return c && c.week === addDays(weekStartKey(dayKey()), -7) ? c.ids : [];
+}
+
+export function settleWeek(prices) {
+  const cur = weekStartKey(dayKey());
+  const prev = addDays(cur, -7);
+  if (state.lastWeekSettled && state.lastWeekSettled >= prev) return null;
+  const T0 = israelMidnight(prev);
+  const T1 = israelMidnight(cur);
+  if (!prices?.updatedAt || prices.updatedAt < T1) return null; // מחכים למחירים של סוף השבוע
+  state.lastWeekSettled = prev;
+  const rows = weekStandings(prices, T0, T1);
+  let rec = null;
+  if (rows.length >= 2) {
+    const winners = rows.filter((r) => r.rank === 1);
+    rec = { week: prev, ids: winners.map((r) => r.kid.id), pct: winners[0].pct, ts: Date.now() };
+    state.champions = [rec, ...champions()].slice(0, 52);
+    const prize = getWeeklyPrize();
+    for (const { kid } of winners) {
+      ensureCards(kid);
+      credit(kid, prize, 'weekly', 'אלוף השבוע');
+      if (cardsEnabled()) {
+        addPack(kid, 'special', { cards: [TROPHY_CARD] });
+        addPack(kid, 'gold');
+      }
+      for (const it of ['f-champ', 't-champ']) if (!kid.items.includes(it)) kid.items.push(it);
+      kid.championWins = (kid.championWins || 0) + 1;
+      kid.pendingChampion = { week: prev, pct: rec.pct, prize, shared: winners.length > 1 };
+    }
+  }
+  save();
+  return rec;
+}
+
+export function clearChampionNotice(id) {
+  const kid = kidById(id);
+  if (kid?.pendingChampion) {
+    kid.pendingChampion = null;
+    save();
+  }
 }
 
 // ---------- גיבוי ----------
