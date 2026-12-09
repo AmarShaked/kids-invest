@@ -572,6 +572,18 @@ async function pageParent() {
       <label class="check"><input type="checkbox" id="spreads-on" ${store.spreadsEnabled() ? 'checked' : ''}> מחיר קנייה ומכירה שונים (מרווח)</label>
     </section>
 
+    <form class="card" id="fee-form">
+      <h2>🧾 עמלת קנייה/מכירה</h2>
+      <p class="muted">כמו בבנק או בבית השקעות: אחוז מכל עסקה, ולא פחות ממינימום בשקלים. כך עסקאות קטנות ותכופות יוצאות יקרות - והילדים לומדים לחשוב לפני שקונים ומוכרים.</p>
+      <div class="field"><label>אחוז מהעסקה</label>
+        <div class="quick">${[0, 0.0005, 0.001, 0.0025].map((v) => `<button type="button" data-fr="${v}" class="${v === store.getFees().rate ? 'selected' : ''}">${v ? num(`${nf(0, 2).format(v * 100)}%`) : 'בלי'}</button>`).join('')}</div></div>
+      <div class="field"><label>עמלת מינימום</label>
+        <div class="quick">${[0, 1, 2, 5].map((v) => `<button type="button" data-fm="${v}" class="${v === store.getFees().min ? 'selected' : ''}">${v ? num(`${v} ₪`) : 'בלי'}</button>`).join('')}</div></div>
+      <p class="muted" style="font-size:14px" id="fee-example"></p>
+      <div class="error-msg" id="ferr"></div>
+      <button class="btn small" type="submit" style="align-self:flex-start" id="save-fee" disabled>שמירה</button>
+    </form>
+
     <form class="card" id="bonus-form">
       <h2>🎓 בונוס על למידה</h2>
       <p class="muted">ילד שמסיים שיעור (עונה נכון בחידון) מקבל בונוס לקופה, ומי שמסיים את כל ${LESSONS.length} השיעורים מקבל בונוס גדול. כל בונוס ניתן פעם אחת בלבד.</p>
@@ -655,6 +667,34 @@ async function pageParent() {
   $app.querySelector('#spreads-on').addEventListener('change', (e) => {
     store.setSpreadsEnabled(e.target.checked);
     toast(e.target.checked ? 'מחירי קנייה ומכירה הופעלו 🏷️' : 'מחיר אחד לקנייה ולמכירה');
+  });
+
+  // עמלה
+  const ff = $app.querySelector('#fee-form');
+  let feeRate = store.getFees().rate;
+  let feeMin = store.getFees().min;
+  const syncFee = () => {
+    ff.querySelectorAll('[data-fr]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.fr) === feeRate));
+    ff.querySelectorAll('[data-fm]').forEach((x) => x.classList.toggle('selected', Number(x.dataset.fm) === feeMin));
+    const ex = (amt) => (feeRate || feeMin ? Math.min(amt, Math.max(feeMin, amt * feeRate)) : 0);
+    ff.querySelector('#fee-example').innerHTML = feeRate || feeMin
+      ? `לדוגמה: על קנייה ב-100 ₪ - עמלה של ${fmtMoney(ex(100))}; ב-1,000 ₪ - ${fmtMoney(ex(1000))}; ב-5,000 ₪ - ${fmtMoney(ex(5000))}.`
+      : 'בלי עמלה.';
+    const cur = store.getFees();
+    ff.querySelector('#save-fee').disabled = feeRate === cur.rate && feeMin === cur.min;
+  };
+  ff.querySelectorAll('[data-fr]').forEach((b) => b.addEventListener('click', () => { feeRate = Number(b.dataset.fr); syncFee(); }));
+  ff.querySelectorAll('[data-fm]').forEach((b) => b.addEventListener('click', () => { feeMin = Number(b.dataset.fm); syncFee(); }));
+  syncFee();
+  ff.addEventListener('submit', (e) => {
+    e.preventDefault();
+    try {
+      store.setFees({ rate: feeRate, min: feeMin });
+      toast('העמלה עודכנה ✔️');
+      pageParent();
+    } catch (ex) {
+      ff.querySelector('#ferr').textContent = ex.message;
+    }
   });
 
   // בונוס על למידה
@@ -892,6 +932,7 @@ async function pageHome() {
       }).join('')}</div>` : `
         <div class="empty"><div class="big-emoji">🛍️</div><p>עוד לא קניתם כלום.<br>בואו לבחור את ההשקעה הראשונה שלכם!</p><a class="btn" href="#/market">לשוק</a></div>`}
       ${p.realizedProfit ? `<p class="muted" style="font-size:14px">💰 רווח/הפסד ממכירות: <strong class="${dir(p.realizedProfit)}">${fmtMoney(p.realizedProfit, { sign: true })}</strong></p>` : ''}
+      ${p.feesPaid ? `<p class="muted" style="font-size:14px">🧾 עמלות ששילמתם עד עכשיו: <strong>${fmtMoney(p.feesPaid)}</strong> - עוד סיבה לא לקנות ולמכור כל הזמן</p>` : ''}
     </section>
 
     <section class="card">
@@ -1305,8 +1346,14 @@ function pageAsset(symbol) {
   let side = 'buy';
   // מחיר קנייה ומחיר מכירה (מרווח, כמו בבורסה)
   const q = a.price ? quoteOf(a, a.price, store.spreadsEnabled()) : null;
-  const sellValue = h && q ? h.quantity * q.sell : 0; // כמה מקבלים אם מוכרים הכל עכשיו
+  const sellValue = h && q ? h.quantity * q.sell : 0; // השווי במחיר המכירה (לפני עמלה)
+  const sellNet = sellValue - store.feeFor(sellValue); // מה באמת נכנס לקופה אם מוכרים הכל
   const pctTxt = (s) => `${nf(0, 2).format(s * 100)}%`;
+  // עמלה (כמו בבנק): אחוז מהעסקה, עם מינימום
+  const fees = store.getFees();
+  const feeTxt = fees.rate || fees.min
+    ? [fees.rate ? num(pctTxt(fees.rate)) : '', fees.min ? `${fees.rate ? 'מינימום ' : ''}${num(nf(0, 2).format(fees.min) + ' ₪')}` : ''].filter(Boolean).join(', ')
+    : '';
 
   render('market', `
     ${kid ? '<a class="back" href="#/market">→ חזרה לשוק</a>' : '<a class="back" href="#/family">→ חזרה ללוח המשפחה</a>'}
@@ -1325,6 +1372,7 @@ function pageAsset(symbol) {
         <div class="ba sell"><span class="l">💸 מחיר מכירה</span><span class="v">${fmtPrice(q.sell)}</span></div>
         <button class="ba-info" id="ba-info" aria-label="למה יש שני מחירים?">?</button>
       </div>` : ''}
+      ${feeTxt ? `<p class="fee-line">🧾 עמלה על כל קנייה או מכירה: <strong>${feeTxt}</strong></p>` : ''}
     </div>
 
     <section class="card">
@@ -1360,7 +1408,7 @@ function pageAsset(symbol) {
         <div><div class="v">${fmtMoney(h.value)}</div><div class="l">שווי עכשיו</div></div>
         <div><div class="v ${dir(h.profit)}">${fmtMoney(h.profit, { sign: true })}</div><div class="l">${h.profit >= 0 ? 'רווח' : 'הפסד'} (${fmtPct(h.profitPct)})</div></div>
       </div>
-      ${q && q.spread ? `<p class="muted" style="font-size:14px">אם תמכרו הכל עכשיו (במחיר המכירה) תקבלו: <strong>${fmtMoney(sellValue)}</strong></p>` : ''}
+      ${q && (q.spread || sellNet < sellValue) ? `<p class="muted" style="font-size:14px">אם תמכרו הכל עכשיו ייכנסו לקופה: <strong>${fmtMoney(sellNet)}</strong>${sellNet < sellValue ? ` (אחרי עמלה של ${fmtMoney(sellValue - sellNet)})` : ''}</p>` : ''}
     </section>` : ''}
 
     ${!kid ? `
@@ -1426,7 +1474,13 @@ function pageAsset(symbol) {
       return;
     }
     if (v < 1) { preview.textContent = 'הסכום המינימלי הוא 1 ₪'; go.disabled = true; return; }
-    preview.innerHTML = `${side === 'buy' ? 'תקבלו' : 'תמכרו'} בערך <strong>${num(fmtQty(v / tradePrice()))}</strong> ${unit}${q.spread ? ` <span class="muted">(${side === 'buy' ? 'במחיר הקנייה' : 'במחיר המכירה'})</span>` : ''}`;
+    const fee = store.feeFor(v);
+    if (side === 'buy' && v - fee < 1) { preview.innerHTML = `🙈 הסכום קטן מדי - העמלה לבד היא ${fmtMoney(fee)}`; go.disabled = true; return; }
+    const units = side === 'buy' ? (v - fee) / q.buy : v / q.sell;
+    const feeNote = fee ? (side === 'buy'
+      ? `<div class="fee-note">🧾 עמלה: ${fmtMoney(fee)} · מושקע בפועל: ${fmtMoney(v - fee)}</div>`
+      : `<div class="fee-note">🧾 עמלה: ${fmtMoney(fee)} · ייכנס לקופה: ${fmtMoney(v - fee)}</div>`) : '';
+    preview.innerHTML = `${side === 'buy' ? 'תקבלו' : 'תמכרו'} בערך <strong>${num(fmtQty(units))}</strong> ${unit}${q.spread ? ` <span class="muted">(${side === 'buy' ? 'במחיר הקנייה' : 'במחיר המכירה'})</span>` : ''}${feeNote}`;
     go.disabled = false;
     go.innerHTML = `${side === 'buy' ? '🛒 לקנות' : '💸 למכור'} ב־${fmtMoney(v)}`;
   };
@@ -1444,7 +1498,7 @@ function pageAsset(symbol) {
       updatePreview();
     }));
     go.className = `btn block ${side === 'buy' ? 'green' : 'red'}`;
-    $app.querySelector('#avail').innerHTML = side === 'buy' ? `יש לכם ${fmtMoney(kid.cash)} מזומן` : `יש לכם ${num(fmtQty(h.quantity))} ${unit} · במכירה עכשיו תקבלו עליהן ${fmtMoney(sellValue)}`;
+    $app.querySelector('#avail').innerHTML = side === 'buy' ? `יש לכם ${fmtMoney(kid.cash)} מזומן` : `יש לכם ${num(fmtQty(h.quantity))} ${unit} · במכירה של הכל עכשיו ייכנסו לקופה ${fmtMoney(sellNet)}`;
     updatePreview();
   };
   input.addEventListener('input', () => { input.dataset.all = ''; updatePreview(); });
@@ -1453,14 +1507,16 @@ function pageAsset(symbol) {
   go.addEventListener('click', async () => {
     const amount = Number(input.value);
     const all = input.dataset.all === '1';
-    const qty = amount / tradePrice();
+    const fee = store.feeFor(amount);
+    const qty = side === 'buy' ? (amount - fee) / q.buy : amount / q.sell;
     const priceLine = q.spread ? `<br><span style="font-size:14px">${side === 'buy' ? 'מחיר קנייה' : 'מחיר מכירה'}: ${fmtPrice(tradePrice())} ${unitOf(a).per} (מחיר השוק: ${fmtPrice(a.price)})</span>` : '';
+    const feeLine = fee ? `<br><span style="font-size:14px">🧾 עמלה: ${fmtMoney(fee)}</span>` : '';
     const ok = await modal({
       emoji: side === 'buy' ? '🛒' : '💸',
       title: side === 'buy' ? `לקנות ${esc(a.name)}?` : `למכור ${esc(a.name)}?`,
       text: (side === 'buy'
         ? `תשלמו ${fmtMoney(amount)} ותקבלו בערך ${num(fmtQty(qty))} ${unit}.`
-        : `תמכרו בערך ${num(fmtQty(all ? h.quantity : qty))} ${unit} ותקבלו ${fmtMoney(amount)} מזומן.`) + priceLine,
+        : `תמכרו בערך ${num(fmtQty(all ? h.quantity : qty))} ${unit} ויכנסו לקופה ${fmtMoney(amount - fee)}.`) + priceLine + feeLine,
       confirm: side === 'buy' ? 'כן, לקנות!' : 'כן, למכור',
       cancel: 'רגע, לא',
       confirmClass: side === 'buy' ? 'green' : 'red',

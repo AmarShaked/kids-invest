@@ -270,8 +270,33 @@ export function setSpreadsEnabled(on) {
   save();
 }
 
-// קונים במחיר הקנייה (קצת מעל מחיר השוק) ומוכרים במחיר המכירה (קצת מתחתיו).
-// spreadCost = כמה "עלה" המרווח בעסקה הזאת (ההפרש מול מחיר השוק)
+// ---------- עמלה ----------
+// כמו בבנק או בבית השקעות: אחוז מכל עסקה, עם מינימום בשקלים. ההורה קובע (אפשר גם 0).
+export const DEFAULT_FEE_RATE = 0.001; // 0.1%
+export const DEFAULT_FEE_MIN = 2; // ₪
+export const getFees = () => ({ rate: state.feeRate ?? DEFAULT_FEE_RATE, min: state.feeMin ?? DEFAULT_FEE_MIN });
+
+export function setFees({ rate, min }) {
+  const r = Number(rate);
+  const m = round2(Number(min));
+  if (!Number.isFinite(r) || r < 0 || r > 0.01) throw new Error('העמלה צריכה להיות בין 0% ל-1%');
+  if (!Number.isFinite(m) || m < 0 || m > 50) throw new Error('עמלת המינימום צריכה להיות בין 0 ל-50 ₪');
+  state.feeRate = r;
+  state.feeMin = m;
+  save();
+}
+
+// העמלה על עסקה בגודל amount (לא יותר מהסכום עצמו)
+export function feeFor(amount) {
+  const { rate, min } = getFees();
+  if (!(amount > 0) || (!rate && !min)) return 0;
+  return round2(Math.min(amount, Math.max(min, amount * rate)));
+}
+
+// קונים במחיר הקנייה (קצת מעל מחיר השוק) ומוכרים במחיר המכירה (קצת מתחתיו), ובנוסף משלמים עמלה.
+// בקנייה: הסכום שמזינים הוא כל מה שיוצא מהקופה - העמלה יורדת ממנו והשאר מושקע.
+// במכירה: מוכרים בשווי שמזינים, והעמלה יורדת ממה שמקבלים.
+// spreadCost = כמה "עלה" המרווח בעסקה (ההפרש מול מחיר השוק); fee = העמלה
 export function trade(kidId, { symbol, side, amount, all }, prices) {
   const kid = kidById(kidId);
   const asset = ASSET_MAP[symbol];
@@ -286,13 +311,17 @@ export function trade(kidId, { symbol, side, amount, all }, prices) {
     const total = all ? Math.floor(kid.cash * 100) / 100 : round2(Number(amount));
     if (!Number.isFinite(total) || total < 1) throw new Error('הסכום המינימלי לקנייה הוא 1 ₪');
     if (total > kid.cash + 0.001) throw new Error('אין מספיק כסף בקופה 🙈');
-    const quantity = total / q.buy;
-    const spreadCost = round2(total - quantity * mid);
+    const fee = feeFor(total);
+    const invested = round2(total - fee);
+    if (invested < 1) throw new Error(`הסכום קטן מדי - העמלה לבד היא ${fee} ₪`);
+    const quantity = invested / q.buy;
+    const spreadCost = round2(invested - quantity * mid);
     kid.cash = round2(kid.cash - total);
+    // העלות כוללת את העמלה - כמו בחשבון השקעות אמיתי
     kid.holdings[symbol] = { quantity: (h?.quantity || 0) + quantity, cost: (h?.cost || 0) + total };
-    kid.transactions.push({ symbol, side, quantity, price: q.buy, mid, total, profit: null, spreadCost, ts });
+    kid.transactions.push({ symbol, side, quantity, price: q.buy, mid, total, invested, fee, profit: null, spreadCost, ts });
     save();
-    return { side, quantity, price: q.buy, mid, total, spreadCost };
+    return { side, quantity, price: q.buy, mid, total, invested, fee, spreadCost };
   }
 
   if (side !== 'sell') throw new Error('פעולה לא מוכרת');
@@ -306,17 +335,19 @@ export function trade(kidId, { symbol, side, amount, all }, prices) {
     if (!Number.isFinite(want) || want < 1) throw new Error('הסכום המינימלי למכירה הוא 1 ₪');
     quantity = want / q.sell;
   }
-  const total = round2(quantity * q.sell);
-  const spreadCost = round2(quantity * mid - total);
+  const gross = round2(quantity * q.sell);
+  const fee = feeFor(gross);
+  const total = round2(gross - fee); // מה שנכנס לקופה בפועל
+  const spreadCost = round2(quantity * mid - gross);
   const costPart = h.cost * (quantity / h.quantity);
   const profit = round2(total - costPart);
   const left = h.quantity - quantity;
   if (left < 1e-9) delete kid.holdings[symbol];
   else kid.holdings[symbol] = { quantity: left, cost: h.cost - costPart };
   kid.cash = round2(kid.cash + total);
-  kid.transactions.push({ symbol, side, quantity, price: q.sell, mid, total, profit, spreadCost, ts });
+  kid.transactions.push({ symbol, side, quantity, price: q.sell, mid, gross, fee, total, profit, spreadCost, ts });
   save();
-  return { side, quantity, price: q.sell, mid, total, profit, spreadCost };
+  return { side, quantity, price: q.sell, mid, gross, fee, total, profit, spreadCost };
 }
 
 // ---------- שיעורים ----------

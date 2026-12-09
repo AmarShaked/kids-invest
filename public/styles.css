@@ -414,3 +414,5 @@ main.no-nav { padding-bottom: 40px; max-width: 560px; }
 .bid-ask .ba .l { font-size: 13px; font-weight: 700; color: var(--muted); }
 .bid-ask .ba .v { font-size: 18px; font-weight: 800; }
 .bid-ask .ba-info { width: 36px; flex: none; border-radius: 12px; background: var(--primary-soft); color: var(--primary); font-weight: 800; font-size: 18px; }
+.fee-line { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.fee-note { margin-top: 4px; font-size: 14px; color: var(--muted); }

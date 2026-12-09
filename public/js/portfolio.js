@@ -39,6 +39,7 @@ export function portfolioOf(kid, prices) {
     profit: total - base,
     profitPct: ((total - base) / base) * 100,
     realizedProfit: kid.transactions.filter((t) => t.side === 'sell').reduce((s, t) => s + (t.profit || 0), 0),
+    feesPaid: kid.transactions.reduce((s, t) => s + (t.fee || 0), 0), // סה"כ עמלות ששולמו
     holdings,
   };
 }
