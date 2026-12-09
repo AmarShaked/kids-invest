@@ -50,6 +50,7 @@ function fmtWhen(ts) {
   return `${new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'numeric' }).format(d)} ב־${time}`;
 }
 const fmtDate = (ts) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'short' }).format(new Date(ts));
+const fmtDateY = (ts) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ts));
 
 const unitWord = (asset) => unitOf(asset).many;
 const productsLabel = (a) => ({
@@ -182,12 +183,17 @@ function lineChart(points, { height = 220, empty = 'אין עדיין מספיק
   let min = Math.min(...vals), max = Math.max(...vals);
   if (max - min < 1e-9) { max += 1; min -= 1; }
   const n = points.length;
-  const x = (i) => (i / (n - 1)) * W;
+  // ציר X לפי זמן אמיתי (חשוב כשיש גם נקודות יומיות וגם שבועיות באותו גרף)
+  const t0 = points[0].ts;
+  const span = points[n - 1].ts - t0 || 1;
+  const x = (i) => ((points[i].ts - t0) / span) * W;
   const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
   const color = vals[n - 1] >= vals[0] ? 'var(--green)' : 'var(--red)';
   const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
   const id = `c${Math.random().toString(36).slice(2, 8)}`;
-  charts.set(id, { points, x });
+  // טווח של יותר מ-10 חודשים: מציגים גם שנה בתאריכים
+  const fd = span > 300 * 864e5 ? fmtDateY : fmtDate;
+  charts.set(id, { points, x, t0, span, fd });
   return `
     <div class="chart" data-chart="${id}">
       <div class="chart-tip"></div>
@@ -199,7 +205,7 @@ function lineChart(points, { height = 220, empty = 'אין עדיין מספיק
         <path d="${line}" fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
         <line class="hl" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" visibility="hidden"/>
       </svg>
-      <div class="axis"><span>${fmtDate(points[0].ts)}</span><span>${fmtDate(points[n - 1].ts)}</span></div>
+      <div class="axis"><span>${fd(points[0].ts)}</span><span>${fd(points[n - 1].ts)}</span></div>
     </div>`;
 }
 
@@ -213,13 +219,21 @@ function attachCharts(root = $app) {
     const move = (e) => {
       const r = svg.getBoundingClientRect();
       const rel = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-      const i = Math.round(rel * (c.points.length - 1));
+      // הנקודה הכי קרובה בזמן למקום של האצבע/העכבר
+      const target = c.t0 + rel * c.span;
+      let lo = 0;
+      let hi = c.points.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (c.points[mid].ts <= target) lo = mid; else hi = mid;
+      }
+      const i = target - c.points[lo].ts <= c.points[hi].ts - target ? lo : hi;
       const p = c.points[i];
       hl.setAttribute('x1', c.x(i));
       hl.setAttribute('x2', c.x(i));
       hl.setAttribute('visibility', 'visible');
-      tip.innerHTML = `${fmtDate(p.ts)} · ${p.value < 1 ? fmtPrice(p.value) : fmtMoney(p.value)}`;
-      tip.style.left = `${Math.min(r.width - 60, Math.max(60, rel * r.width))}px`;
+      tip.innerHTML = `${c.fd(p.ts)} · ${p.value < 1 ? fmtPrice(p.value) : fmtMoney(p.value)}`;
+      tip.style.left = `${Math.min(r.width - 70, Math.max(70, (c.x(i) / 600) * r.width))}px`;
       el.classList.add('hovering');
     };
     const leave = () => { el.classList.remove('hovering'); hl.setAttribute('visibility', 'hidden'); };
@@ -1331,7 +1345,31 @@ function pageMarket() {
 }
 
 // ================= דף מניה / מטבע =================
-const RANGES = [[7, 'שבוע', 'בשבוע האחרון'], [30, 'חודש', 'בחודש האחרון'], [90, '3 חודשים', 'ב-3 החודשים האחרונים'], [180, 'חצי שנה', 'בחצי השנה האחרונה']];
+const RANGES = [
+  [7, 'שבוע', 'בשבוע האחרון'], [30, 'חודש', 'בחודש האחרון'], [90, '3 חודשים', 'ב-3 החודשים האחרונים'],
+  [180, 'חצי שנה', 'בחצי השנה האחרונה'], [365, 'שנה', 'בשנה האחרונה'], [1826, '5 שנים', 'ב-5 השנים האחרונות'],
+];
+
+// היסטוריה של 5 שנים (מחיר שבועי) - נטענת רק כשבוחרים "שנה" או "5 שנים"
+let longHistory = null;
+let longHistoryLoading = null;
+function loadLongHistory() {
+  if (longHistory) return Promise.resolve(longHistory);
+  longHistoryLoading ||= fetch('data/history-5y.json', { cache: 'no-cache' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((d) => { longHistory = d; return d; })
+    .catch(() => null)
+    .finally(() => { longHistoryLoading = null; });
+  return longHistoryLoading;
+}
+
+// מחברים: שבועי לתקופה הישנה + יומי לחצי השנה האחרונה
+function fullHistory(a, long) {
+  const daily = a.history || [];
+  const weekly = (long?.assets?.[a.symbol] || []).map(([day, p]) => [day * 864e5, p]);
+  const firstDaily = daily[0]?.[0] ?? Infinity;
+  return weekly.filter(([t]) => t < firstDaily).concat(daily);
+}
 
 function pageAsset(symbol) {
   const base = ASSET_MAP[symbol];
@@ -1430,21 +1468,44 @@ function pageAsset(symbol) {
     ${updateNote()}
   `, { nav: !!kid });
 
-  const drawChart = () => {
+  let drawToken = 0;
+  const drawChart = async () => {
     prefs.set('range', range);
-    const from = Date.now() - range * 864e5;
-    const pts = a.history.filter(([t]) => t >= from).map(([ts, value]) => ({ ts, value }));
+    const myToken = ++drawToken;
     const area = $app.querySelector('#chart-area');
+    const sum = $app.querySelector('#range-summary');
+    $app.querySelectorAll('[data-range]').forEach((b) => b.classList.toggle('active', Number(b.dataset.range) === range));
+    // טווח ארוך: צריך את ההיסטוריה של 5 שנים (נטענת פעם אחת)
+    let source = a.history;
+    if (range > 180) {
+      if (!longHistory) {
+        area.innerHTML = '<div class="chart-empty">⏳ טוענים 5 שנים של היסטוריה...</div>';
+        sum.textContent = '';
+      }
+      const long = await loadLongHistory();
+      if (myToken !== drawToken || !area.isConnected) return; // בינתיים בחרו טווח אחר
+      source = fullHistory(a, long);
+    }
+    const from = Date.now() - range * 864e5;
+    const pts = source.filter(([t]) => t >= from).map(([ts, value]) => ({ ts, value }));
     area.innerHTML = lineChart(pts, { height: 240 });
     attachCharts(area);
-    $app.querySelectorAll('[data-range]').forEach((b) => b.classList.toggle('active', Number(b.dataset.range) === range));
-    const sum = $app.querySelector('#range-summary');
-    if (pts.length >= 2) {
-      const ch = ((pts.at(-1).value - pts[0].value) / pts[0].value) * 100;
-      const [, label, period] = RANGES.find(([d]) => d === range);
+    if (pts.length < 2) { sum.textContent = ''; return; }
+
+    const ch = ((pts.at(-1).value - pts[0].value) / pts[0].value) * 100;
+    const [, label, period] = RANGES.find(([d]) => d === range);
+    // נסחרת פחות זמן מהטווח שנבחר (למשל חברה שהונפקה לאחרונה)
+    const shortData = pts[0].ts - from > 45 * 864e5;
+    const periodTxt = shortData ? `מאז ${fmtDateY(pts[0].ts)} (מתי שיש לנו נתונים)` : period;
+    if (range > 180) {
+      // בטווח ארוך: כמה היה שווה היום השקעה של 1,000 ₪
+      const worth = 1000 * (pts.at(-1).value / pts[0].value);
+      sum.innerHTML = `${periodTxt}: <strong class="${dir(ch)}">${arrow(ch)} ${fmtPct(ch)}</strong>
+        <div class="long-what-if ${dir(ch)}">💡 מי שהשקיע ${fmtMoney(1000)} ${shortData ? `ב-${fmtDateY(pts[0].ts)}` : `לפני ${label}`} - ${ch >= 0 ? 'היו לו' : 'נשארו לו'} היום <strong>${fmtMoney(worth)}</strong></div>`;
+    } else {
       const who = ch > 0.004 ? ` - מי שקנה לפני ${label} מרוויח 😊` : ch < -0.004 ? ` - מי שקנה לפני ${label} כרגע בהפסד` : '';
-      sum.innerHTML = `${period}: <strong class="${dir(ch)}">${arrow(ch)} ${fmtPct(ch)}</strong>${who}`;
-    } else sum.textContent = '';
+      sum.innerHTML = `${periodTxt}: <strong class="${dir(ch)}">${arrow(ch)} ${fmtPct(ch)}</strong>${who}`;
+    }
   };
   $app.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { range = Number(b.dataset.range); drawChart(); }));
   drawChart();

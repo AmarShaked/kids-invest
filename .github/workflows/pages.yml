@@ -44,6 +44,7 @@ jobs:
         env:
           # אם Yahoo לא עונה - ממשיכים עם המחירים שכבר באתר
           PREV_PRICES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/prices.json
+          PREV_HISTORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/history-5y.json
           # בריצה מתוזמנת: לעדכן רק אם צריך
           ONLY_IF_STALE: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: node scripts/update-prices.js
