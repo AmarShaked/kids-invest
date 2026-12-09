@@ -405,3 +405,12 @@ main.no-nav { padding-bottom: 40px; max-width: 560px; }
 .chest3d-wrap canvas.chest3d { -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); }
 .tier-label.bump { animation: labelBump .7s cubic-bezier(.3,1.6,.5,1); }
 @keyframes labelBump { 0% { transform: scale(.6); opacity: .3; } 60% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(1); } }
+
+/* ---------- מחיר קנייה / מחיר מכירה ---------- */
+.bid-ask { display: flex; gap: 8px; align-items: stretch; margin-top: 10px; }
+.bid-ask .ba { flex: 1; border-radius: 14px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.bid-ask .ba.buy { background: var(--green-soft); }
+.bid-ask .ba.sell { background: var(--red-soft); }
+.bid-ask .ba .l { font-size: 13px; font-weight: 700; color: var(--muted); }
+.bid-ask .ba .v { font-size: 18px; font-weight: 800; }
+.bid-ask .ba-info { width: 36px; flex: none; border-radius: 12px; background: var(--primary-soft); color: var(--primary); font-weight: 800; font-size: 18px; }

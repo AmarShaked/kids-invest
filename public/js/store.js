@@ -1,6 +1,6 @@
 // כל הנתונים נשמרים בדפדפן (localStorage) - אין שרת.
 // מבנה: הורה אחד עם קוד, וכמה ילדים - לכל ילד קופה, השקעות, פעולות ושיעורים.
-import { ASSETS, ASSET_MAP } from './assets.js';
+import { ASSETS, ASSET_MAP, quoteOf } from './assets.js';
 import { LESSONS } from './lessons.js';
 
 const KEY = 'mashkiyon:v1';
@@ -263,11 +263,22 @@ export function markWelcomed(id) {
 }
 
 // ---------- קנייה ומכירה (לפי סכום בשקלים, כולל חלקי מניה) ----------
+// מרווח קנייה/מכירה (כמו בבורסה). ההורה יכול לכבות
+export const spreadsEnabled = () => state.spreadsEnabled !== false;
+export function setSpreadsEnabled(on) {
+  state.spreadsEnabled = !!on;
+  save();
+}
+
+// קונים במחיר הקנייה (קצת מעל מחיר השוק) ומוכרים במחיר המכירה (קצת מתחתיו).
+// spreadCost = כמה "עלה" המרווח בעסקה הזאת (ההפרש מול מחיר השוק)
 export function trade(kidId, { symbol, side, amount, all }, prices) {
   const kid = kidById(kidId);
-  if (!ASSET_MAP[symbol]) throw new Error('לא מצאנו את החברה הזאת');
-  const price = prices?.assets?.[symbol]?.price;
-  if (!price) throw new Error('עוד אין מחיר לנכס הזה. נסו שוב מאוחר יותר');
+  const asset = ASSET_MAP[symbol];
+  if (!asset) throw new Error('לא מצאנו את החברה הזאת');
+  const mid = prices?.assets?.[symbol]?.price;
+  if (!mid) throw new Error('עוד אין מחיר לנכס הזה. נסו שוב מאוחר יותר');
+  const q = quoteOf(asset, mid, spreadsEnabled());
   const h = kid.holdings[symbol];
   const ts = Date.now();
 
@@ -275,35 +286,37 @@ export function trade(kidId, { symbol, side, amount, all }, prices) {
     const total = all ? Math.floor(kid.cash * 100) / 100 : round2(Number(amount));
     if (!Number.isFinite(total) || total < 1) throw new Error('הסכום המינימלי לקנייה הוא 1 ₪');
     if (total > kid.cash + 0.001) throw new Error('אין מספיק כסף בקופה 🙈');
-    const quantity = total / price;
+    const quantity = total / q.buy;
+    const spreadCost = round2(total - quantity * mid);
     kid.cash = round2(kid.cash - total);
     kid.holdings[symbol] = { quantity: (h?.quantity || 0) + quantity, cost: (h?.cost || 0) + total };
-    kid.transactions.push({ symbol, side, quantity, price, total, profit: null, ts });
+    kid.transactions.push({ symbol, side, quantity, price: q.buy, mid, total, profit: null, spreadCost, ts });
     save();
-    return { side, quantity, price, total };
+    return { side, quantity, price: q.buy, mid, total, spreadCost };
   }
 
   if (side !== 'sell') throw new Error('פעולה לא מוכרת');
   if (!h) throw new Error('אין לכם את הנכס הזה');
-  const value = h.quantity * price;
+  const value = h.quantity * q.sell; // כמה מקבלים אם מוכרים הכל
   let quantity;
   if (all || Number(amount) >= value - 0.01) {
     quantity = h.quantity;
   } else {
     const want = Number(amount);
     if (!Number.isFinite(want) || want < 1) throw new Error('הסכום המינימלי למכירה הוא 1 ₪');
-    quantity = want / price;
+    quantity = want / q.sell;
   }
-  const total = round2(quantity * price);
+  const total = round2(quantity * q.sell);
+  const spreadCost = round2(quantity * mid - total);
   const costPart = h.cost * (quantity / h.quantity);
   const profit = round2(total - costPart);
   const left = h.quantity - quantity;
   if (left < 1e-9) delete kid.holdings[symbol];
   else kid.holdings[symbol] = { quantity: left, cost: h.cost - costPart };
   kid.cash = round2(kid.cash + total);
-  kid.transactions.push({ symbol, side, quantity, price, total, profit, ts });
+  kid.transactions.push({ symbol, side, quantity, price: q.sell, mid, total, profit, spreadCost, ts });
   save();
-  return { side, quantity, price, total, profit };
+  return { side, quantity, price: q.sell, mid, total, profit, spreadCost };
 }
 
 // ---------- שיעורים ----------

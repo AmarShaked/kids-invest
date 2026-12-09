@@ -1,5 +1,5 @@
 // משקיעון - כל האפליקציה רצה בדפדפן. הנתונים נשמרים ב-localStorage, המחירים מגיעים מ-data/prices.json
-import { ASSETS, ASSET_MAP, CATEGORIES, unitOf } from './assets.js';
+import { ASSETS, ASSET_MAP, CATEGORIES, unitOf, quoteOf } from './assets.js';
 import { LESSONS } from './lessons.js';
 import * as store from './store.js';
 import { portfolioOf, valueHistory, computeBadges } from './portfolio.js';
@@ -566,6 +566,12 @@ async function pageParent() {
       <label class="check"><input type="checkbox" id="chests-on" ${store.chestsEnabled() ? 'checked' : ''}> התיבה היומית פעילה</label>
     </section>
 
+    <section class="card">
+      <h2>🏷️ מחיר קנייה ומחיר מכירה</h2>
+      <p class="muted">כמו בבורסה אמיתית: קונים קצת מעל מחיר השוק ומוכרים קצת מתחתיו. ההפרש (מרווח) מלמד שקנייה ומכירה תכופות עולות כסף. מרווחים מקובלים: מדדים ואג"ח 0.05%, מניות גדולות 0.1%, משאבים 0.2%, מניות בתל אביב 0.3%, קריפטו 0.5%.</p>
+      <label class="check"><input type="checkbox" id="spreads-on" ${store.spreadsEnabled() ? 'checked' : ''}> מחיר קנייה ומכירה שונים (מרווח)</label>
+    </section>
+
     <form class="card" id="bonus-form">
       <h2>🎓 בונוס על למידה</h2>
       <p class="muted">ילד שמסיים שיעור (עונה נכון בחידון) מקבל בונוס לקופה, ומי שמסיים את כל ${LESSONS.length} השיעורים מקבל בונוס גדול. כל בונוס ניתן פעם אחת בלבד.</p>
@@ -645,6 +651,10 @@ async function pageParent() {
   $app.querySelector('#chests-on').addEventListener('change', (e) => {
     store.setChestsEnabled(e.target.checked);
     toast(e.target.checked ? 'התיבה היומית הופעלה 🎁' : 'התיבה היומית כובתה');
+  });
+  $app.querySelector('#spreads-on').addEventListener('change', (e) => {
+    store.setSpreadsEnabled(e.target.checked);
+    toast(e.target.checked ? 'מחירי קנייה ומכירה הופעלו 🏷️' : 'מחיר אחד לקנייה ולמכירה');
   });
 
   // בונוס על למידה
@@ -1293,6 +1303,10 @@ function pageAsset(symbol) {
   const unit = unitWord(a);
   let range = Number(prefs.get('range')) || 30;
   let side = 'buy';
+  // מחיר קנייה ומחיר מכירה (מרווח, כמו בבורסה)
+  const q = a.price ? quoteOf(a, a.price, store.spreadsEnabled()) : null;
+  const sellValue = h && q ? h.quantity * q.sell : 0; // כמה מקבלים אם מוכרים הכל עכשיו
+  const pctTxt = (s) => `${nf(0, 2).format(s * 100)}%`;
 
   render('market', `
     ${kid ? '<a class="back" href="#/market">→ חזרה לשוק</a>' : '<a class="back" href="#/family">→ חזרה ללוח המשפחה</a>'}
@@ -1303,8 +1317,14 @@ function pageAsset(symbol) {
     <div>
       <div class="price-big">${fmtPrice(a.price)}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
-        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר ${unitOf(a).per}${nativeText(a)}</span>
+        ${chg(a.changePct)} <span class="muted" style="font-size:14px">שינוי יומי · מחיר שוק ${unitOf(a).per}${nativeText(a)}</span>
       </div>
+      ${q && q.spread ? `
+      <div class="bid-ask">
+        <div class="ba buy"><span class="l">🛒 מחיר קנייה</span><span class="v">${fmtPrice(q.buy)}</span></div>
+        <div class="ba sell"><span class="l">💸 מחיר מכירה</span><span class="v">${fmtPrice(q.sell)}</span></div>
+        <button class="ba-info" id="ba-info" aria-label="למה יש שני מחירים?">?</button>
+      </div>` : ''}
     </div>
 
     <section class="card">
@@ -1340,6 +1360,7 @@ function pageAsset(symbol) {
         <div><div class="v">${fmtMoney(h.value)}</div><div class="l">שווי עכשיו</div></div>
         <div><div class="v ${dir(h.profit)}">${fmtMoney(h.profit, { sign: true })}</div><div class="l">${h.profit >= 0 ? 'רווח' : 'הפסד'} (${fmtPct(h.profitPct)})</div></div>
       </div>
+      ${q && q.spread ? `<p class="muted" style="font-size:14px">אם תמכרו הכל עכשיו (במחיר המכירה) תקבלו: <strong>${fmtMoney(sellValue)}</strong></p>` : ''}
     </section>` : ''}
 
     ${!kid ? `
@@ -1379,12 +1400,19 @@ function pageAsset(symbol) {
   };
   $app.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => { range = Number(b.dataset.range); drawChart(); }));
   drawChart();
+  $app.querySelector('#ba-info')?.addEventListener('click', () => modal({
+    emoji: '🏷️',
+    title: 'למה יש שני מחירים?',
+    text: `כמו בחנות להחלפת כסף: קונים קצת <strong>מעל</strong> מחיר השוק, ומוכרים קצת <strong>מתחתיו</strong>. ההפרש נקרא <strong>מרווח</strong> (${pctTxt(q.spread)} ב${esc(a.name)}), והוא הולך לבורסה ולברוקר.<br><br>לכן מי שקונה ומוכר כל הזמן מפסיד קצת בכל פעם - עוד סיבה להשקיע לטווח ארוך! <a class="link" href="#/lesson/spread">לשיעור הקצר ←</a>`,
+    confirm: 'הבנתי 👍',
+  }));
   if (!kid) return; // צפייה בלבד
 
   const input = $app.querySelector('#amount');
   const go = $app.querySelector('#go');
   const preview = $app.querySelector('#preview');
-  const maxFor = () => (side === 'buy' ? kid.cash : h ? h.value : 0);
+  const maxFor = () => (side === 'buy' ? kid.cash : sellValue);
+  const tradePrice = () => (side === 'buy' ? q.buy : q.sell);
 
   const updatePreview = () => {
     const v = Number(input.value);
@@ -1398,7 +1426,7 @@ function pageAsset(symbol) {
       return;
     }
     if (v < 1) { preview.textContent = 'הסכום המינימלי הוא 1 ₪'; go.disabled = true; return; }
-    preview.innerHTML = `${side === 'buy' ? 'תקבלו' : 'תמכרו'} בערך <strong>${num(fmtQty(v / a.price))}</strong> ${unit}`;
+    preview.innerHTML = `${side === 'buy' ? 'תקבלו' : 'תמכרו'} בערך <strong>${num(fmtQty(v / tradePrice()))}</strong> ${unit}${q.spread ? ` <span class="muted">(${side === 'buy' ? 'במחיר הקנייה' : 'במחיר המכירה'})</span>` : ''}`;
     go.disabled = false;
     go.innerHTML = `${side === 'buy' ? '🛒 לקנות' : '💸 למכור'} ב־${fmtMoney(v)}`;
   };
@@ -1416,7 +1444,7 @@ function pageAsset(symbol) {
       updatePreview();
     }));
     go.className = `btn block ${side === 'buy' ? 'green' : 'red'}`;
-    $app.querySelector('#avail').innerHTML = side === 'buy' ? `יש לכם ${fmtMoney(kid.cash)} מזומן` : `יש לכם ${num(fmtQty(h.quantity))} ${unit} ששוות ${fmtMoney(h.value)}`;
+    $app.querySelector('#avail').innerHTML = side === 'buy' ? `יש לכם ${fmtMoney(kid.cash)} מזומן` : `יש לכם ${num(fmtQty(h.quantity))} ${unit} · במכירה עכשיו תקבלו עליהן ${fmtMoney(sellValue)}`;
     updatePreview();
   };
   input.addEventListener('input', () => { input.dataset.all = ''; updatePreview(); });
@@ -1425,13 +1453,14 @@ function pageAsset(symbol) {
   go.addEventListener('click', async () => {
     const amount = Number(input.value);
     const all = input.dataset.all === '1';
-    const qty = amount / a.price;
+    const qty = amount / tradePrice();
+    const priceLine = q.spread ? `<br><span style="font-size:14px">${side === 'buy' ? 'מחיר קנייה' : 'מחיר מכירה'}: ${fmtPrice(tradePrice())} ${unitOf(a).per} (מחיר השוק: ${fmtPrice(a.price)})</span>` : '';
     const ok = await modal({
       emoji: side === 'buy' ? '🛒' : '💸',
       title: side === 'buy' ? `לקנות ${esc(a.name)}?` : `למכור ${esc(a.name)}?`,
-      text: side === 'buy'
+      text: (side === 'buy'
         ? `תשלמו ${fmtMoney(amount)} ותקבלו בערך ${num(fmtQty(qty))} ${unit}.`
-        : `תמכרו בערך ${num(fmtQty(all ? h.quantity : qty))} ${unit} ותקבלו ${fmtMoney(amount)} מזומן.`,
+        : `תמכרו בערך ${num(fmtQty(all ? h.quantity : qty))} ${unit} ותקבלו ${fmtMoney(amount)} מזומן.`) + priceLine,
       confirm: side === 'buy' ? 'כן, לקנות!' : 'כן, למכור',
       cancel: 'רגע, לא',
       confirmClass: side === 'buy' ? 'green' : 'red',

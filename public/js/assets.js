@@ -548,3 +548,20 @@ export const unitOf = (a) => a.unit || (a.category === 'crypto'
     : { one: 'מניה', many: 'מניות', per: 'למניה אחת' });
 
 export const ASSET_MAP = Object.fromEntries(ASSETS.map((a) => [a.symbol, a]));
+
+// ---------- מחיר קנייה ומחיר מכירה (מרווח / Spread) ----------
+// כמו בבורסה אמיתית: קונים קצת מעל מחיר השוק ומוכרים קצת מתחתיו. ההפרש הולך לבורסה ולברוקר.
+// מרווח כולל (בין מחיר הקנייה למחיר המכירה), ברמות מקובלות לכל סוג השקעה:
+export function spreadOf(a) {
+  if (a.category === 'crypto') return 0.005;      // 0.5%
+  if (a.category === 'commodities') return 0.002; // 0.2%
+  if (a.category === 'index' || a.category === 'bonds') return 0.0005; // 0.05%
+  if (a.il) return 0.003;                          // מניות בת"א: 0.3%
+  return 0.001;                                    // מניות גדולות בארה"ב/באירופה: 0.1%
+}
+
+// mid = מחיר השוק. מחזיר { buy, sell, spread }
+export function quoteOf(a, mid, enabled = true) {
+  const s = enabled ? spreadOf(a) : 0;
+  return { buy: mid * (1 + s / 2), sell: mid * (1 - s / 2), spread: s };
+}
